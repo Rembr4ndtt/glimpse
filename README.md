@@ -1,0 +1,197 @@
+<h1 align="center">pretty-chat</h1>
+
+<p align="center"><em>See the code, pictures and files Claude talks about, right beside the chat.</em></p>
+
+<p align="center">
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-89b4fa?style=flat-square" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/Claude%20Code-2.1.348-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.348">
+  <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20WSL-89b4fa?style=flat-square" alt="macOS, Windows and WSL">
+</p>
+
+<p align="center">
+  <a href="#install"><strong>Install</strong></a> ·
+  <a href="#what-you-get">What you get</a> ·
+  <a href="#where-it-works">Where it works</a> ·
+  <a href="#what-it-reads-and-runs">Privacy</a> ·
+  <a href="#troubleshooting">Troubleshooting</a>
+</p>
+
+You've spent an hour on a plan with Claude. You brainstormed. You sent it off to research. You filled in everything it couldn't know. Finally, it's right. And here it is:
+
+```
+/private/tmp/claude-…/scratchpad/plan.md
+```
+
+You did all that thinking, and now you're doing the fetching too. Charts are the same errand. So are PDFs. And the screenshot you just pasted? That's `[Image #1]`.
+
+The annoying part of a terminal is everything that isn't plain text. pretty-chat takes care of that part. Click the plan and it opens beside the chat. Charts appear in the reply, and you can see what you paste. You never have to leave.
+
+![A short tour: a Markdown plan and a PDF open beside the chat, a chart is drawn in the reply, a code block is copied, and three pasted pictures show above the prompt](docs/tour.gif)
+
+## Install
+
+In a Claude Code terminal session:
+
+```
+/plugin install pretty-chat --marketplace Rembr4ndtt/pretty-chat
+```
+
+Answer `y` to add the marketplace, then pick a scope. On macOS, two previews need a Homebrew package:
+
+```bash
+brew install poppler   # PDF
+brew install ffmpeg    # video and audio
+```
+
+Skip them if you don't need those files; everything else works without them.
+
+## What you get
+
+**The same reply, before and after.**
+
+![The same reply in plain Claude Code and with pretty-chat: the chart is drawn and the code blocks are framed](docs/compare.png)
+
+### Pictures right in the reply
+
+A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. Video shows a still frame, audio a waveform with a play button. Click any of them to open it larger beside the chat.
+
+![Claude answers with a chart drawn in the reply; a click opens it larger beside the chat](docs/inline.gif)
+
+You don't have to ask for it. pretty-chat adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
+
+### Code blocks you can copy
+
+Each block gets a frame, its language on top and a copy icon beside the first line. One click copies the code and nothing else.
+
+![Clicking the copy icon of a code block; it turns into a check mark](docs/code.gif)
+
+### Thumbnails of the pictures you paste
+
+Paste or drop several pictures and check them before you send. Click one to see it large; `Shift+C` copies it.
+
+![Three pasted pictures show as thumbnails; one is opened large and copied](docs/thumbnails.gif)
+
+### Markdown, rendered
+
+Click a link to a local file in a reply, or run `/preview <path>`. The preview follows the file: save it and the new version shows. Pictures and PDFs do the same.
+
+Tables are fitted to the pane, check lists get real boxes, code gets the same frame and copy icon as in a reply, and links to files beside it open in a new tab.
+
+![A Markdown plan opens beside the chat, updates when the file changes, and scrolls down to a table fitted to the pane](docs/markdown.gif)
+
+### PDF, page by page
+
+`]` and `[` turn the pages.
+
+![A PDF opens beside the chat and turns to its second page](docs/pdf.gif)
+
+### Video
+
+A video shows its size, its length and a still frame. `o` plays it in your own player. Works with mp4, mov, m4v, mkv, webm and avi.
+
+![A .mov file opens as a still frame, then plays in QuickTime Player](docs/video.gif)
+
+### Audio
+
+Audio shows its waveform, and `space` plays or stops it. Works with mp3, m4a, wav, aac, flac, opus, aiff and caf.
+
+![An audio file opens as a waveform and plays with the space bar](docs/audio.gif)
+
+<sub><a href="docs/audio.mp4">The same clip with sound</a></sub>
+
+### Esc closes the preview, not Claude's work
+
+While Claude is working, the first `Esc` closes the preview and Claude carries on. The next one interrupts as usual.
+
+![Esc closes the preview while a command keeps running](docs/esc.gif)
+
+### Keys in the preview
+
+| Key | What it does |
+|---|---|
+| `Esc` | Close the preview |
+| `c` | Copy the path |
+| `p` | Show or hide the path |
+| `Shift+C` | Copy the picture itself (macOS) |
+| `space` | Play or stop audio (macOS) |
+| `o` | Open the file in its own app |
+| `[` `]` | Previous and next PDF page |
+| `1` to `9` | Switch tabs |
+
+If the prompt has text in it, click the preview once before using a key other than `Esc`.
+
+## Where it works
+
+| | macOS | Windows, WSL |
+|---|---|---|
+| Framed code blocks, copy | yes | yes |
+| Local links, Markdown preview | yes | yes |
+| Pictures, PDF pages, video, audio | yes | a link; `o` opens the file in its own app |
+| Thumbnails of pasted pictures | yes | no |
+
+Claude Code draws no pictures in Windows Terminal, so the features that need them are off there. Native Linux gets the same set as Windows but is not tested.
+
+<details>
+<summary><strong>How it looks in Windows Terminal</strong></summary>
+
+![pretty-chat in Windows Terminal](docs/windows.png)
+
+</details>
+
+On macOS, pictures need a terminal that can draw them:
+
+| Terminal on macOS | Pictures |
+|---|---|
+| Ghostty | yes, and they stay in view while you scroll |
+| tmux inside Ghostty | yes, once you stop scrolling ([two settings](#troubleshooting)) |
+| kitty, iTerm2 3.5 or later | should work; not tested |
+| Others, such as Terminal.app | no; you see the picture's name |
+
+**Known limit:** in a session where almost every reply holds a picture, a fast scroll can jump now and then.
+
+pretty-chat is tested on **Claude Code 2.1.348** only. Older versions may lack the plugin API it uses.
+
+## Colors
+
+Run `/config` and set pretty-chat's **Palette**:
+
+- `theme` (the default) follows your Claude Code theme, light or dark.
+- `catppuccin` gives pink bold text and green inline code, tuned for dark terminals.
+
+## What it reads and runs
+
+- **Nothing is sent over the network.**
+- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. You can read it in [`register.tsx`](hooks/register.tsx) (`showing`) and turn it off in `/config`.
+- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, pretty-chat reads that file to draw it, without a click. On macOS it also reads the size of every such file when you resume a session.
+- **Files you open:** a linked file is read when you click it, or when you run `/preview`.
+- **Clipboard:** read once when a new `[Image #n]` appears, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
+- **Temporary pictures:** resized copies and pasted pictures are kept in `pretty-chat` inside your own macOS temp folder, which other accounts can't open. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left.
+- **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder.
+- **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`.
+
+## Troubleshooting
+
+- **Pictures show as text inside tmux:** add `set -g allow-passthrough on` and `set -g focus-events on` to `~/.tmux.conf`, then restart tmux.
+- **A picture stays empty or shows only its name:** the file may have moved, or your terminal can't draw pictures. Run `/preview <path>`, then press `o` to open it in its own app.
+- **"poppler is missing":** run `brew install poppler`.
+- **The copy icon is an empty box:** your terminal font has no icons. Ghostty and kitty include them; elsewhere, use a [Nerd Font](https://www.nerdfonts.com).
+- **A thumbnail shows the wrong picture:** Claude Code doesn't tell plugins which file was pasted, so pretty-chat looks it up. Pasting from a menu with the mouse can fool it. Claude still gets the right picture.
+- **A long Markdown file is cut:** the preview stops at 90,000 characters. Press `o` to open the whole file.
+
+## Update or uninstall
+
+Run these in your shell, then restart Claude Code:
+
+```bash
+# update
+claude plugin marketplace update pretty-chat
+claude plugin update pretty-chat@pretty-chat
+
+# uninstall
+claude plugin uninstall pretty-chat
+claude plugin marketplace remove pretty-chat
+```
+
+## License
+
+[MIT](LICENSE)

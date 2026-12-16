@@ -1,0 +1,14 @@
+{
+  "name": "pretty-chat",
+  "description": "pretty-chat, a Claude Code mod for the terminal",
+  "owner": {
+    "name": "Rembr4ndtt"
+  },
+  "plugins": [
+    {
+      "name": "pretty-chat",
+      "source": "./",
+      "description": "Framed code, inline pictures, thumbnails and a side preview for Markdown and PDF"
+    }
+  ]
+}

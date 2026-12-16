@@ -1,0 +1,224 @@
+import { expect, test } from 'claude-code/testing'
+import { beside, columnsOf, flat, pieces, spread } from './markdown'
+import { blocks, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, showing, toPath, wrapped } from './register'
+
+test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
+  const lead = blocks('**Cover** — kali ini.')
+  expect(lead.map(b => b.kind)).toEqual(['para'])
+  const out = blocks('Iya, **betul** di `src/a.ts`.\n\n- satu **dua**\n- tiga\n\n```ts\nconst a = 1\n\nconst b = 2\n```\n\n# Judul **x**\n\nbiasa saja')
+  expect(out.map(b => b.kind)).toEqual(['para', 'list', 'markdown', 'markdown', 'markdown'])
+  expect(out[0]).toEqual({ kind: 'para', spans: [{ text: 'Iya, ', kind: 'plain' }, { text: 'betul', kind: 'bold' }, { text: ' di ', kind: 'plain' }, { text: 'src/a.ts', kind: 'code' }, { text: '.', kind: 'plain' }] })
+  expect((out[2] as { text: string }).text).toContain('const b = 2')
+})
+
+test('the copy icon puts the code alone on the clipboard', async ($, on) => {
+  const copied: string[] = []
+  on('ui.copy', (_, e) => { copied.push(e.text); return { value: { isCopied: true } } })
+  on('clock.sleep', () => ({ value: undefined }))
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>code</Text> })
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'CodeBlock', requestId: 'b1', surface: 'terminal',
+    props: { language: 'bash', source: 'ls -la', isClosed: true },
+  })
+  await ui.press({ key: 'copy' })
+  expect(copied).toEqual(['ls -la'])
+  await ui.unmount()
+})
+
+test('an image line is drawn inline and local links become file links', async () => {
+  const out = blocks('![Cover](/Users/a/b.webp)\n\n[Front](/Users/a/front.webp) · [Web](https://x.dev)')
+  expect(out[0]).toEqual({ kind: 'image', alt: 'Cover', path: '/Users/a/b.webp' })
+  expect(linkable((out[1] as { text: string }).text)).toBe('[Front](file:///Users/a/front.webp) · [Web](https://x.dev)')
+})
+
+test('an md tab is drawn as Markdown in the preview pane', async ($, on) => {
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/notes.md'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }))
+  on('fs.read', () => ({ value: '# Judul\n\n[gambar](/a/b.png)' }))
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe('[gambar](file:///a/b.png)')
+  expect((await ui.find({ type: 'Text', text: /Judul/ }))?.text).toBe('Judul')
+  await ui.unmount()
+})
+
+test('pictures in the draft are drawn above the prompt, one per image', async ($, on) => {
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'pasted'
+    ? { value: { value: [{ n: 1, file: '/a.png' }, { n: 2, file: '/b.png' }], version: 1 } }
+    : { value: { value: undefined, version: 0 } }))
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: 'pixelWidth: 100\npixelHeight: 100', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=' } }))
+  const ui = await $.ui.mount({ plugin: 'pretty-chat', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
+  expect((await ui.find({ type: 'Text', text: /#1/ }))?.text).toBe('#1')
+  expect((await ui.find({ type: 'Text', text: /#2/ }))?.text).toBe('#2')
+  await ui.unmount()
+})
+
+test('the picture script keeps its escapes, so osascript can parse it', () => {
+  expect(PICTURE_READ).toContain("out.join('\\n')")
+  expect(PICTURE_READ.split('\n').every(line => (line.match(/'/g)?.length ?? 0) % 2 === 0)).toBe(true)
+})
+
+test('in the theme palette text stays whole for Claude Code to draw; only pictures and fences split off', () => {
+  expect(blocks('a **b**\n\n- c `d`\n\n# e', true)).toEqual([{ kind: 'markdown', text: 'a **b**\n\n- c `d`\n\n# e' }])
+  expect(blocks('a **b**\n\n![p](/x/p.png)\n\nc', true).map(b => b.kind)).toEqual(['markdown', 'image', 'markdown'])
+})
+
+test('a long md is cut below the drawing cap, with a note', async ($, on) => {
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/long.md'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }))
+  on('fs.read', () => ({ value: 'x'.repeat(150_000) }))
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  const text = String((await ui.find({ type: 'Markdown' }))?.props?.text)
+  expect(text.length).toBeLessThan(91_000)
+  expect(await ui.find({ type: 'Text', text: /Preview cut here/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('a PDF without poppler says how to get it', async ($, on) => {
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/doc.pdf'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }))
+  on('process.run', () => { throw new Error('spawn pdfinfo ENOENT') })
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  expect((await ui.find({ type: 'Text', text: /Cannot read/ }))?.text).toContain('brew install poppler')
+  await ui.unmount()
+})
+
+test('the strip shows at most 8 tiles and counts the rest', async ($, on) => {
+  const list = Array.from({ length: 11 }, (_, i) => ({ n: i + 1, file: `/p/${i}.png` }))
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'pasted'
+    ? { value: { value: list, version: 1 } }
+    : { value: { value: undefined, version: 0 } }))
+  on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
+  const ui = await $.ui.mount({ plugin: 'pretty-chat', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
+  expect((await ui.find({ type: 'Text', text: /more/ }))?.text).toBe('+3 more')
+  expect(await ui.find({ type: 'Text', text: /^#9$/ })).toBeUndefined()
+  await ui.unmount()
+})
+
+test('the copy script keeps its escapes, so osascript matches .png alone', async () => {
+  expect(PICTURE_COPY).toContain('/\\.png$/i')
+})
+
+test('Windows paths become file links and come back as paths', async () => {
+  expect(linkable('[a](C:\\Users\\a\\b.md) [w](https://x.dev)')).toBe('[a](file:///C:/Users/a/b.md) [w](https://x.dev)')
+  expect(toPath('file:///C:/Users/a/b%20c.md')).toBe('C:/Users/a/b c.md')
+  expect(toPath('file:///home/a/b.md')).toBe('/home/a/b.md')
+})
+
+test('only replies with a local picture or link are asked about; the rest scrolls as without the mod', () => {
+  const plain = 'Teks **tebal** dengan `kode` dan [web](https://x.dev).\n\n```ts\nconst a = 1\n```'
+  const link = 'Lihat [rencana](/a/plan.md).'
+  const picture = 'Lihat [rencana](/a/plan.md).\n\n![Grafik](/a/b.png)\n\nSelesai.'
+  expect([plain, link, picture].map(x => PICTURES.test(x))).toEqual([false, false, true])
+  expect([plain, link, picture].map(x => LINKS.test(x))).toEqual([false, true, false])
+})
+
+test('a picture passing by in a scroll keeps its place, without being converted', async ($, on) => {
+  const ran: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => { ran.push(e.argv.join(' ')); return { value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  // The first 24 bytes of a 1000 × 1000 PNG.
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
+  } as never)
+  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ source: { width: 1, height: 1 }, columns: 43, rows: 20 })
+  expect(ran.filter(c => !c.startsWith('sips -g'))).toEqual([])
+  await ui.unmount()
+})
+
+test('a picture fills the place it has in its own shape, and lines that wrap are counted', () => {
+  const cell = { width: 16, height: 32 }
+  expect(inCells({ width: 1600, height: 800 }, { width: 50, height: 40 }, cell)).toEqual({ width: 50, height: 13 })
+  expect(inCells({ width: 800, height: 1600 }, { width: 50, height: 20 }, cell)).toEqual({ width: 20, height: 20 })
+  expect([wrapped([10, 10], 20), wrapped([10, 11], 20), wrapped([30], 20)]).toEqual([1, 2, 1])
+})
+
+test('only a terminal on this Mac that opens files itself is sent names; tmux and ssh get the bytes', () => {
+  const ghostty = { isTmux: false, isRemote: false, program: 'ghostty', term: 'xterm-ghostty' }
+  expect(opensFiles(ghostty)).toBe(true)
+  expect(opensFiles({ ...ghostty, program: '', term: 'xterm-kitty' })).toBe(true)
+  expect(opensFiles({ ...ghostty, isTmux: true })).toBe(false)
+  expect(opensFiles({ ...ghostty, isRemote: true })).toBe(false)
+  expect(opensFiles({ ...ghostty, program: 'iTerm.app', term: 'xterm-256color' })).toBe(false)
+})
+
+test('what a reply names is never taken for an option, and code is shown as written', () => {
+  for (const target of ['file://-x', 'file://--out', 'file://host/a.png', 'file:///a%00.png'])
+    expect(blocks(`![a](${target})`, true).map(b => b.kind)).toEqual(['markdown'])
+  expect(blocks('![a](/tmp/100%_done.png)', true)).toEqual([{ kind: 'image', alt: 'a', path: '/tmp/100%_done.png' }])
+  expect(linkable('`![c](/tmp/c.png)` dan [d](/tmp/d.md)')).toBe('`![c](/tmp/c.png)` dan [d](file:///tmp/d.md)')
+  const spaced = linkable('[n](/Users/me/My%20Notes.md)')
+  expect(spaced).toBe('[n](file:///Users/me/My%20Notes.md)')
+  expect(toPath(spaced.slice(4, -1))).toBe('/Users/me/My Notes.md')
+  expect(linkable('```\n[a](/b.md)\n```\n[c](/d.md)')).toBe('```\n[a](/b.md)\n```\n[c](file:///d.md)')
+})
+
+test('Claude is told how to show a file, last and only where a terminal draws', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' as const }] }))
+  const facts = { model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: [], outputStyle: null, traits: [] }
+  const told = await $.prompt.compose(facts)
+  expect(told.sections.map(s => s.id)).toEqual(['intro', 'pretty-chat:showing-files'])
+  expect(told.sections[1]).toEqual({ id: 'pretty-chat:showing-files', text: showing(true), scope: 'session' })
+  expect((await $.prompt.compose({ ...facts, surfaces: [] })).sections.map(s => s.id)).toEqual(['intro'])
+  expect(showing(false)).not.toContain('![')
+})
+
+test('a Markdown file is cut into what the preview draws, its wrapped lines joined', () => {
+  const kinds = (md: string) => pieces(md).map(p => p.kind)
+  expect(kinds('# A `b`\n\none\ntwo\n- x\n  y\n\n| a | b |\n|---|:-:|\n| 1 | 2 \\| 3 |\n\n```ts\n# no\n```\n- [x] done\n- [ ] not\n  yet\n***'))
+    .toEqual(['heading', 'text', 'table', 'fence', 'check', 'check', 'rule'])
+  expect(pieces('# A `b`')[0]).toEqual({ kind: 'heading', gap: true, level: 1, text: 'A b' })
+  expect(pieces('one\ntwo\n- x\n  y')[0]).toMatchObject({ text: 'one two\n- x y' })
+  expect(pieces('| a | b |\n|---|---|\n| 1 | 2 \\| 3 |')[0]).toMatchObject({ head: ['a', 'b'], rows: [['1', '2 | 3']] })
+  expect(pieces('- [ ] not\n  yet')[0]).toMatchObject({ isDone: false, text: 'not yet' })
+  // A hard break stays, a wrapped line that starts with a number is no list, and a title may be underlined.
+  expect(pieces('one  \ntwo')[0]).toMatchObject({ text: 'one  \ntwo' })
+  expect(pieces('see rows\n26. and on')[0]).toMatchObject({ text: 'see rows 26. and on' })
+  expect(pieces('1. a\n2. b')[0]).toMatchObject({ text: '1. a\n2. b' })
+  expect(pieces('1. a\n   - x\n2. b')[0]).toMatchObject({ text: '1. a\n   - x\n2. b' })
+  expect(pieces('Title\n=====\ntext').map(p => p.kind)).toEqual(['heading', 'text'])
+  expect(pieces('> a\n> b\n>\n> c')[0]).toMatchObject({ text: '> a b\n>\n> c' })
+  expect(kinds('---\nname: x\n---\n\nhi <!-- -->')).toEqual(['fence', 'text'])
+  expect(kinds('```\nnever closed')).toEqual(['fence'])
+  expect(kinds('text\n\n    code\n\n- item\n\n    its own text')).toEqual(['text', 'fence', 'text'])
+  expect(kinds('```` ```a``` ```` in words\n\n# B')).toEqual(['text', 'heading'])
+  expect(pieces('| a | b |\n|---|---|\n| 1 | 2 |\nmore\n# C')[0]).toMatchObject({ rows: [['1', '2'], ['more', '']] })
+  expect(pieces('')).toEqual([])
+})
+
+test('table columns fill the pane without passing it, and long list items get room', () => {
+  expect(columnsOf(['a', 'bb'], [['1', '2']], 40)).toEqual([1, 2])
+  const long = 'word '.repeat(40).trim()
+  const widths = columnsOf(['Code', 'What', 'Why'], [['gap-38', long, long]], 60)!
+  expect(widths[0]).toBe(6)
+  expect(widths.reduce((n, w) => n + w, 0) + 4).toBeLessThanOrEqual(60)
+  expect(columnsOf(Array(12).fill('header'), [Array(12).fill(long)], 40)).toBeUndefined()
+  expect(flat([['a `b`', 'one two three'], ['abcdefgh', 'x']], [4, 7])).toBe('a b   one two\n      three\nabcd  x\nefgh')
+  expect(spread(`lead\n- ${long}\n- ${long}`, 40)).toEqual(['lead', `- ${long}`, `- ${long}`])
+  expect(spread('- a\n- b', 40)).toEqual(['- a\n- b'])
+})
+
+test('a link to a file beside the Markdown file is a whole path, and the web is left alone', () => {
+  expect(beside('[p](../plan.md#goals) ![c](img/a.png) `[x](y.md)`', '/r/My docs')).toBe('[p](/r/plan.md) [c](/r/My%20docs/img/a.png) `[x](y.md)`')
+  expect(beside('[w](https://a.dev/b.md) [t](#top) [a](/x/y.md) [m](mailto:a@b.c)', '/r')).toBe('[w](https://a.dev/b.md) [t](#top) [a](/x/y.md) [m](mailto:a@b.c)')
+  expect(beside('[p](../../../../etc/a.md)', '/r')).toBe('[p](/etc/a.md)')
+  expect(beside('[p](b.md)', 'C:/r')).toBe('[p](C:/r/b.md)')
+})

@@ -1,0 +1,1280 @@
+import { atom, read, update } from 'claude-code'
+import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
+import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
+
+import type { Pasted, Preview } from '../types'
+
+// Two palettes, picked in /config (userConfig `palette`). `theme` uses the colors Claude Code's own replies use,
+// read off its rendering: inline code in the `permission` key, bold as plain bold, links bright blue; theme keys
+// follow the person's light or dark theme. `catppuccin` is the fixed palette tuned for dark terminals.
+type Palette = { bold?: string; code: string; link: string; frame: string; done: string }
+const PALETTES: Record<string, Palette> = {
+  theme: { bold: undefined, code: 'permission', link: 'blueBright', frame: 'inactive', done: 'success' },
+  catppuccin: { bold: '#f38ba8', code: '#a6e3a1', link: '#89b4fa', frame: '#585b70', done: '#a6e3a1' },
+}
+let C: Palette = PALETTES.theme!
+// ffmpeg paints the audio waveform into a picture, so it takes a hex color, not a theme key.
+const WAVE = '#89b4fa'
+const PANE = 'preview'
+// The copy button just pressed, shown as ✓ for two seconds.
+const copied = atom({ plugin: 'pretty-chat', key: 'copied' } as const, '')
+// The audio file afplay is playing now, '' when none.
+const playing = atom({ plugin: 'pretty-chat', key: 'playing' } as const, '')
+// The files open in the preview pane, as tabs.
+const preview = atom({ plugin: 'pretty-chat', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
+// The PDF page shown, and the active file's modification time: a save redraws the pane.
+const pdfPageAt = atom({ plugin: 'pretty-chat', key: 'pdfPage' } as const, 1)
+const seen = atom({ plugin: 'pretty-chat', key: 'seen' } as const, 0)
+// Counts replies whose pictures are ready: one that drew their empty places reads it, so it is drawn again with them.
+const loaded = atom({ plugin: 'pretty-chat', key: 'loaded' } as const, 0)
+// The pictures in the prompt draft, by their [Image #n] token, shown above the prompt as Codex does.
+const pasted = atom({ plugin: 'pretty-chat', key: 'pasted' } as const, [] as Pasted[])
+
+export type Span = { text: string; kind: 'plain' | 'bold' | 'code' }
+export type Block =
+  | { kind: 'markdown'; text: string }
+  | { kind: 'para'; spans: Span[] }
+  | { kind: 'list'; items: { marker: string; spans: Span[] }[] }
+  | { kind: 'image'; alt: string; path: string }
+
+const LIST_ITEM = /^([-*]|\d+\.) (.*)$/
+// A markdown link or image whose target is a file on this machine.
+const LOCAL = /\]\((\/[^)\s]+|~\/[^)\s]+|[A-Za-z]:[\\/][^)\s]+|file:\/\/[^)\s]+)\)/
+// The replies this mod draws, by their text: with a picture line, or else with a link to a local file (or, in the fixed
+// palette, bold or code). Claude Code waits for a hook before a row's first drawing, and a late answer makes the transcript
+// jump while scrolling, so the rest is never asked about.
+export const PICTURES = /(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/)/
+export const LINKS = /^(?![\s\S]*(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))[\s\S]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/)/
+const COLORED = /^(?![\s\S]*(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))[\s\S]*(\*\*|`|\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))/
+const IMAGE_LINE = /^!\[([^\]]*)\]\((\/[^)\s]+|~\/[^)\s]+|[A-Za-z]:[\\/][^)\s]+|file:\/\/[^)\s]+)\)$/
+const PICTURE = /\.(png|jpe?g|webp|gif|heic|tiff?|bmp)$/i
+const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
+const AUDIO = /\.(mp3|m4a|wav|aac|flac|ogg|opus|aiff?|caf)$/i
+const MARKDOWN = /\.(md|markdown)$/i
+const PDF = /\.pdf$/i
+const MD_CHARS = 90_000
+const MD_READ = 400_000
+
+export function spans(line: string): Span[] {
+  return line
+    .split(/(\*\*[^*]+\*\*|`[^`]+`)/)
+    .filter(Boolean)
+    .map(part =>
+      part.startsWith('**') && part.endsWith('**') && part.length > 4
+        ? { text: part.slice(2, -2), kind: 'bold' as const }
+        : part.startsWith('`') && part.endsWith('`') && part.length > 2
+          ? { text: part.slice(1, -1), kind: 'code' as const }
+          : { text: part, kind: 'plain' as const },
+    )
+}
+
+// Plain text left after bold and code still holds markdown only Markdown can draw.
+function isSimple(line: string) {
+  const rest = line.replace(/\*\*[^*]+\*\*|`[^`]+`/g, '')
+  // Heading, quote and indent marks are read on the line itself: a leading bold leaves a space at the start of `rest`.
+  return !/[*_\[\]<>\\|]/.test(rest) && !/^(#|>|\s)/.test(line)
+}
+
+// Windows paths are kept with forward slashes, which Windows reads too: file:///C:/a and C:\a are both C:/a.
+const slashed = (path: string) => (/^[A-Za-z]:/.test(path) ? path.replace(/\\/g, '/') : path)
+// The person's home folder, for ~/ paths; '' until the session starts.
+let home = ''
+export function toPath(target: string) {
+  let path = target.replace(/^file:\/\/(?:\/(?=[A-Za-z]:))?/, '')
+  // A bare % in a name is no escape.
+  try { path = decodeURIComponent(path) } catch {}
+  if (home && path.startsWith('~/')) path = home + path.slice(1)
+  return slashed(path)
+}
+// A reply is not to be trusted: what it names reaches programs as an argument, so only a whole path is taken. One that
+// starts with - would be read as an option.
+const isWhole = (path: string) => /^(\/|[A-Za-z]:\/)[^\0-\x1f]*$/.test(path)
+// Code spans and fences show links and pictures as they are written.
+const CODE = /(`+)[^`][\s\S]*?\1(?!`)/g
+const hasLocal = (text: string) => LOCAL.test(text.replace(CODE, ''))
+const LOCAL_TARGET = /(`+)[^`][\s\S]*?\1(?!`)|\]\((\/[^)\s]+|~\/[^)\s]+|[A-Za-z]:[\\/][^)\s]+)\)/g
+
+// Splits a reply into blocks: paragraphs, flat lists and image lines we draw, everything else Markdown draws.
+// `isPlain` (the theme palette) leaves all text to Markdown, Claude Code's own drawing: only pictures and fences are split off.
+export function blocks(text: string, isPlain = false): Block[] {
+  const out: Block[] = []
+  const chunks: string[] = []
+  // Keep fenced code whole, even with blank lines inside.
+  for (const part of text.split(/(^```[\s\S]*?^```[^\n]*$)/m)) {
+    if (part.startsWith('```')) chunks.push(part)
+    else chunks.push(...part.split(/\n\s*\n/))
+  }
+  for (const chunk of chunks.map(c => c.replace(/^\n+|\n+$/g, '')).filter(Boolean)) {
+    const lines = chunk.split('\n')
+    const image = IMAGE_LINE.exec(chunk.trim())
+    const path = image ? toPath(image[2]!) : ''
+    if (image && isWhole(path)) out.push({ kind: 'image', alt: image[1]!, path })
+    else if (isPlain && !chunk.startsWith('```')) {
+      const last = out[out.length - 1]
+      if (last?.kind === 'markdown' && !last.text.startsWith('```')) last.text += `\n\n${chunk}`
+      else out.push({ kind: 'markdown', text: chunk })
+    } else if (chunk.startsWith('```') || !/\*\*|`/.test(chunk)) out.push({ kind: 'markdown', text: chunk })
+    else if (lines.every(l => LIST_ITEM.test(l) && isSimple(l.replace(LIST_ITEM, '$2'))))
+      out.push({ kind: 'list', items: lines.map(l => { const m = LIST_ITEM.exec(l)!; return { marker: m[1] === '*' ? '-' : m[1]!, spans: spans(m[2]!) } }) })
+    else if (lines.every(l => !LIST_ITEM.test(l) && isSimple(l))) out.push({ kind: 'para', spans: spans(lines.join(' ')) })
+    else out.push({ kind: 'markdown', text: chunk })
+  }
+  return out
+}
+
+// Local targets become file: links, the only local kind Markdown draws as a link.
+export function linkable(text: string) {
+  return text.replace(LOCAL_TARGET, (all, _tick, target?: string) => {
+    if (!target) return all
+    const path = toPath(target)
+    // A bracket would end the link early.
+    return `](file://${/^[A-Za-z]:/.test(path) ? '/' : ''}${encodeURI(path).replace(/\(/g, '%28').replace(/\)/g, '%29')})`
+  })
+}
+
+// Pictures (thumbnails, inline, PDF pages) are macOS only: Claude Code draws them in kitty, Ghostty and iTerm2, not in
+// Windows Terminal, and their tools ship with macOS. Elsewhere a picture is a link and its tab offers to open it.
+let os: Promise<string> | undefined
+function platform($: EngineInterface) {
+  return (os ??= $.session.info().then(i => i.platform ?? 'macos', () => 'macos'))
+}
+const isMac = async ($: EngineInterface) => (await platform($)) === 'macos'
+
+const findHome = async ($: EngineInterface) =>
+  slashed((await $.process.run((await platform($)) === 'windows' ? ['cmd', '/c', 'echo %USERPROFILE%'] : ['printenv', 'HOME'])).stdout.trim())
+
+// Opens a file in the app the system has for it.
+async function openFile($: EngineInterface, path: string) {
+  const on = await platform($)
+  let command = [on === 'linux' ? 'xdg-open' : 'open', path]
+  if (on === 'windows' || on === 'wsl') {
+    const target = on === 'wsl' ? (await $.process.run(['wslpath', '-w', path])).stdout.trim() : path.replace(/\//g, '\\')
+    // PowerShell reads curly quotes as quotes too; doubled, each stays part of the name.
+    command = ['powershell.exe', '-NoProfile', '-Command', `Invoke-Item -LiteralPath '${target.replace(/['\u2018-\u201B]/g, '$&$&')}'`]
+  }
+  const done = await $.process.run(command).catch(() => undefined)
+  if (done?.exitCode !== 0) await $.ui.toast(`Could not open ${path}`)
+}
+
+// Temp files live in the person's own temp folder (macOS keeps it 0700), never in the shared /tmp, in a folder named for
+// this Claude Code process: loading the plugin anew, which a resume does, finds the same one.
+const tempRoot = async ($: EngineInterface) => {
+  const base = (await $.process.run(['printenv', 'TMPDIR'])).stdout.trim() || (await $.process.run(['getconf', 'DARWIN_USER_TEMP_DIR'])).stdout.trim()
+  if (!base) throw new Error('no temp folder of your own')
+  return `${base.replace(/\/$/, '')}/pretty-chat`
+}
+let tempDir: Promise<string> | undefined
+function temp($: EngineInterface) {
+  return (tempDir ??= (async () => {
+    const pid = (await $.process.run(['sh', '-c', 'echo $PPID'])).stdout.trim()
+    const dir = `${await tempRoot($)}/${/^\d+$/.test(pid) ? pid : 'shared'}`
+    await $.process.run(['mkdir', '-p', '-m', '700', dir])
+    return dir
+  })())
+}
+// Removes the folders of processes that are gone, as after a crash, and what older versions left loose.
+async function sweep($: EngineInterface) {
+  const root = await tempRoot($)
+  const names = (await $.process.run(['ls', root])).stdout.split('\n').filter(n => /^\d+$/.test(n))
+  const alive = names.length ? (await $.process.run(['ps', '-o', 'pid=', '-p', names.join(',')])).stdout.split(/\s+/) : []
+  const dead = names.filter(n => !alive.includes(n)).map(n => `${root}/${n}`)
+  if (dead.length) await $.process.run(['rm', '-rf', ...dead])
+  await $.process.run(['find', root, '-maxdepth', '1', '-type', 'f', '-mmin', '+1440', '-delete'])
+}
+
+// Makes a value once per key, callers at the same time sharing the one run. A failure is tried again after 5 seconds.
+function once<T>(kept: Map<string, Promise<T>>, $: EngineInterface, key: string, make: () => Promise<T>) {
+  let value = kept.get(key)
+  if (!value) {
+    value = make()
+    kept.set(key, value)
+    value.catch(() => $.clock.sleep(5000).then(() => kept.delete(key))).catch(() => undefined)
+  }
+  return value
+}
+
+type Shape = { width: number; height: number }
+// The bytes of a PNG, or the name of one the terminal reads itself.
+type Picture = Shape & { png: string; file?: string }
+// Outside tmux, Ghostty and kitty on this Mac open a picture's file themselves, so only its name is sent: nothing to wait
+// for, whatever its size. Elsewhere (tmux, iTerm2, ssh) the bytes go through Claude Code.
+let isDirect = false
+async function learnTerminal($: EngineInterface) {
+  if (!(await isMac($))) return
+  const [tmux, pane, ssh, program, term] = await Promise.all(['TMUX', 'TMUX_PANE', 'SSH_CONNECTION', 'TERM_PROGRAM', 'TERM'].map(async name => (await $.process.run(['printenv', name])).stdout.trim()))
+  isDirect = opensFiles({ isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' })
+}
+export const opensFiles = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string }) =>
+  !t.isTmux && !t.isRemote && (t.program === 'ghostty' || /ghostty|kitty/.test(t.term))
+const sourceOf = (p: Picture) => (p.file ? { file: p.file, format: 'png' as const } : p.png ? { png: p.png } : { rgba: 'AAAAAA==', width: 1, height: 1 })
+// What one drawing's pictures may weigh together.
+const WHOLE = 1.9 * 1024 * 1024
+// A cell in pixels on a Retina screen; the preview asks the terminal for its own, which tmux does not pass on.
+const CELL: Shape = { width: 16, height: 34 }
+// A picture in a reply: at most 56 columns by 20 rows.
+const PLACE: Shape = { width: 56, height: 20 }
+const INLINE: Shape = { width: PLACE.width * CELL.width, height: PLACE.height * CELL.height }
+// The columns and rows a picture takes in a place of at most `max` cells: its shape kept, and never larger than it is.
+export function inCells(picture: Shape, max: Shape, cell = CELL): Shape {
+  const scale = Math.min(1, (max.width * cell.width) / picture.width, (max.height * cell.height) / picture.height)
+  return { width: Math.max(1, Math.round((picture.width * scale) / cell.width)), height: Math.max(1, Math.round((picture.height * scale) / cell.height)) }
+}
+// When each file was last changed, as last looked: a picture saved again under its name is read again.
+const stamps = new Map<string, number>()
+async function look($: EngineInterface, path: string) {
+  const at = await $.fs.stat(path).then(s => s.mtimeMs, async () => ((await $.fs.exists(path).catch(() => true)) ? undefined : 0))
+  // A look cut short, as when its row is drawn anew, says nothing about the file.
+  if (at === undefined) return stamps.get(path) ?? 0
+  if (stamps.get(path) !== at) {
+    stamps.set(path, at)
+    lengths.delete(path)
+    // 0 is a file that is gone: it has no shape, and its reply says its name.
+    if (at) shapes.delete(path)
+    else shapes.set(path, undefined)
+  }
+  return at
+}
+// Pictures by path, change and size, the last used of this process.
+const cache = new Map<string, Promise<Picture>>()
+// What `cache` holds that is done, for a drawing that cannot wait: undefined is a file that could not be converted.
+const finished = new Map<string, Picture | undefined>()
+// How wide and high a file's picture is (undefined: not a picture, or gone) and how long an audio file plays, read before
+// its reply is drawn: a row whose first drawing waits stays empty off screen, and one that changes height makes the
+// transcript jump.
+const shapes = new Map<string, Shape | undefined>()
+const lengths = new Map<string, string>()
+async function measure($: EngineInterface, files: string[]) {
+  const all = [...new Set(files)]
+  await Promise.all(all.map(f => look($, f)))
+  const fresh = all.filter(f => !shapes.has(f))
+  const pictures = fresh.filter(f => !VIDEO.test(f) && !AUDIO.test(f))
+  for (let i = 0; i < pictures.length; i += 100) {
+    const some = pictures.slice(i, i + 100)
+    // One sips reads them all. It prints each path as it resolves it (/tmp is /private/tmp), so they are told by order.
+    let found = await sizes($, some)
+    if (found.length !== some.length) found = await Promise.all(some.map(async f => (await sizes($, [f]))[0]))
+    some.forEach((f, at) => shapes.set(f, found[at]))
+  }
+  for (const f of fresh.filter(f => AUDIO.test(f))) {
+    lengths.set(f, await sizeOf($, f).catch(() => ''))
+    shapes.set(f, { width: 1200, height: 160 })
+  }
+  for (const f of fresh.filter(f => VIDEO.test(f))) {
+    const probe = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f]).catch(() => undefined)
+    const [width, height] = (probe?.stdout ?? '').split(/[,\s]+/).map(Number)
+    shapes.set(f, width && height ? { width, height } : undefined)
+  }
+}
+async function sizes($: EngineInterface, files: string[]): Promise<(Shape | undefined)[]> {
+  const { stdout } = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', ...files])
+  return [...stdout.matchAll(/^\/.*\n +pixelWidth: (\S+)\n +pixelHeight: (\S+)/gm)].map(m => (Number(m[1]) && Number(m[2]) ? { width: Number(m[1]), height: Number(m[2]) } : undefined))
+}
+// A PNG says its size in its first 24 bytes: quick enough for a reply drawn before it was measured.
+async function peek($: EngineInterface, path: string) {
+  const { base64 } = await $.fs.read(path, { as: 'bytes', length: 24 })
+  const head = Uint8Array.from(atob(base64), c => c.charCodeAt(0))
+  const at = new DataView(head.buffer)
+  if (head.length === 24 && at.getUint32(0) === 0x89504e47) shapes.set(path, { width: at.getUint32(16), height: at.getUint32(20) })
+}
+const picturesIn = (text: string) => blocks(text, true).flatMap(b => (b.kind === 'image' ? [b.path] : []))
+// The pictures of a resumed session, measured before anyone scrolls to them.
+async function measureSession($: EngineInterface) {
+  if (!(await isMac($))) return
+  const said = await $.session.messages()
+  await measure($, said.flatMap(m => (m.role === 'assistant' && PICTURES.test(m.text) ? picturesIn(m.text) : [])))
+}
+
+// Reading and converting files runs on the session's own $, through this queue. A drawing's $ stops when the row is drawn
+// anew or scrolls away, and would take work that other rows share down with it.
+type Job =
+  | { kind: 'png'; path: string; budget: number; box: Shape }
+  | { kind: 'pdf'; path: string; page: number; mtime: number; box: Shape }
+  | { kind: 'settle' }
+  | { kind: 'show'; id: string; paths: string[]; budget: number }
+  | { kind: 'warm' }
+  | { kind: 'swap'; id: string; pictures: (Picture | undefined)[] }
+type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; show: void; warm: void; settle: void; swap: void }
+const jobs: { job: Job; done: (value: never) => void; fail: (why: unknown) => void }[] = []
+let wake: (() => void) | undefined
+function ask<K extends Job['kind']>($: EngineInterface, job: Job & { kind: K }): Promise<Results[K]> {
+  if (!wake) return work($, job) as Promise<Results[K]>
+  return new Promise<Results[K]>((done, fail) => {
+    jobs.push({ job, done, fail })
+    wake?.()
+  })
+}
+function work($: EngineInterface, job: Job): Promise<unknown> {
+  if (job.kind === 'png') return toPng($, job.path, job.budget, job.box)
+  if (job.kind === 'pdf') return pdfPage($, job.path, job.page, job.mtime, job.box)
+  if (job.kind === 'warm') return warm($)
+  if (job.kind === 'swap') return swapIn($, job.id, job.pictures)
+  if (job.kind === 'settle') return settlePane($)
+  return showPictures($, job.id, job.paths, job.budget)
+}
+async function serve($: EngineInterface) {
+  for (;;) {
+    const woken = new Promise<void>(go => { wake = go })
+    for (const { job, done, fail } of jobs.splice(0)) work($, job).then(done as (value: unknown) => void, fail)
+    await woken
+  }
+}
+
+// Inside tmux Claude Code sends a picture again each time its tab gets the focus, and it is blank until all of it is
+// there; the wait after a scroll grows with the bytes too. So one over this size is drawn with the 256 colors that fit it
+// best, about half the size. The preview shows one picture, large: it keeps every color up to a higher size.
+const lightFrom = (box: Shape) => (Math.max(box.width, box.height) > INLINE.width ? 700 * 1024 : 40 * 1024)
+// Any picture macOS reads (or a video's first second) as a PNG under `budget` bytes, no larger than the
+// pixels it is shown in: the terminal scales roughly, sips does it well. Converted once.
+// The Image element's 2 MiB cap holds for a whole tree, so a reply with several pictures splits it.
+function toPng($: EngineInterface, path: string, budget: number, box: Shape, cacheKey = path): Promise<Picture> {
+  const key = keyOf(cacheKey, budget, box)
+  const isNew = !cache.has(key)
+  const made = once(cache, $, key, () => convert($, path, budget, box))
+  if (isNew) void made.then(p => finished.set(key, p), () => finished.set(key, undefined))
+  // Used last, dropped last.
+  cache.delete(key)
+  cache.set(key, made)
+  for (const old of [...cache.keys()].slice(0, isDirect ? -KEEP_FILES : -KEEP)) {
+    const file = finished.get(old)?.file
+    if (file) void $.process.run(['rm', '-f', file]).catch(() => undefined)
+    cache.delete(old)
+    finished.delete(old)
+  }
+  return made
+}
+const KEEP = 24
+const KEEP_FILES = 100
+const keyOf = (path: string, budget: number, box: Shape) => `${path}@${stamps.get(path) ?? 0}@${budget}@${box.width}x${box.height}`
+// 256 colors hold no half-transparent edges or shadows. Most screenshots have an alpha channel that is opaque throughout.
+async function isOpaque($: EngineInterface, png: string) {
+  if (/hasAlpha: no/.test((await $.process.run(['sips', '-g', 'hasAlpha', png])).stdout)) return true
+  const alpha = await $.process.run(['ffmpeg', '-loglevel', 'error', '-i', png, '-vf', 'alphaextract,signalstats,metadata=print:key=lavfi.signalstats.YMIN:file=-', '-f', 'null', '-']).catch(() => undefined)
+  return /YMIN=255\b/.test(alpha?.stdout ?? '')
+}
+// A video or audio file may be a playlist that names web addresses: ffmpeg is held to files, so nothing goes out.
+async function convert($: EngineInterface, path: string, budget: number, box: Shape): Promise<Picture> {
+  const light = lightFrom(box)
+  const out = `${await temp($)}/${Date.now()}-${Math.random().toString(36).slice(2)}.png`
+  const fewer = out.replace('.png', '-fewer.png')
+  const kept = out.replace('.png', '-shown.png')
+  let source = path
+  try {
+    if (VIDEO.test(path)) {
+      source = out.replace('.png', '-frame.png')
+      const frame = await $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-ss', '1', '-i', path, '-frames:v', '1', source])
+      if (frame.exitCode !== 0) throw new Error(frame.stderr.trim() || 'ffmpeg could not read the video')
+    } else if (AUDIO.test(path)) {
+      source = out.replace('.png', '-wave.png')
+      const wave = await $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', path, '-filter_complex', `showwavespic=s=1200x160:colors=${WAVE}`, '-frames:v', '1', source])
+      if (wave.exitCode !== 0) throw new Error(wave.stderr.trim() || 'ffmpeg could not read the audio')
+    }
+    const size = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', source])
+    const full = { width: Number(/pixelWidth: (\d+)/.exec(size.stdout)?.[1] ?? 1), height: Number(/pixelHeight: (\d+)/.exec(size.stdout)?.[1] ?? 1) }
+    const fit = Math.min(1, box.width / full.width, box.height / full.height)
+    const long = Math.max(1, Math.round(Math.max(full.width, full.height) * fit))
+    if (isDirect && box.width > 240) {
+      const made = fit === 1 && /\.png$/i.test(source) ? await $.process.run(['cp', source, kept]) : await $.process.run(['sips', '-s', 'format', 'png', '-Z', String(long), source, '--out', kept])
+      if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'sips could not read the image')
+      return { png: '', file: kept, ...full }
+    }
+    // A small PNG goes as it is. sips would enlarge it (-Z is a target, not a limit) and make the file bigger.
+    if (/\.png$/i.test(source) && fit === 1 && (await $.fs.stat(source)).size <= Math.min(budget, light)) {
+      const { base64 } = await $.fs.read(source, { as: 'bytes' })
+      if (base64.startsWith('iVBORw0KGgo')) return { png: base64, ...full }
+    }
+    for (const to of [long, long * 0.7, long * 0.5, long * 0.3].map(Math.round).filter(Boolean)) {
+      const made = await $.process.run(['sips', '-s', 'format', 'png', '-Z', String(to), source, '--out', out])
+      if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'sips could not read the image')
+      let file = out
+      let bytes = (await $.fs.stat(out)).size
+      if (bytes > light && (await isOpaque($, out))) {
+        // Without ffmpeg the picture stays as it is.
+        const done = await $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-i', out, '-filter_complex', '[0]split[a][b];[a]palettegen=stats_mode=single[p];[b][p]paletteuse=dither=sierra2_4a', fewer]).catch(() => undefined)
+        const less = done?.exitCode === 0 ? (await $.fs.stat(fewer)).size : bytes
+        if (less < bytes) [file, bytes] = [fewer, less]
+      }
+      // Sized before it is read: $.fs.read refuses a file over 4 MiB.
+      if (bytes <= budget) return { png: (await $.fs.read(file, { as: 'bytes' })).base64, ...full }
+    }
+    throw new Error('image too large even at a third of its size')
+  } finally {
+    await $.process.run(['rm', '-f', out, fewer, source === path ? out : source])
+  }
+}
+
+// The original size of a picture or video and the length of a video or audio file, for the pane's info line.
+async function sizeOf($: EngineInterface, path: string) {
+  if (AUDIO.test(path)) {
+    const probe = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration', '-of', 'default=nw=1:nk=1', path])
+    const d = Number(probe.stdout.trim() || 0)
+    return `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}`
+  }
+  if (VIDEO.test(path)) {
+    const probe = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'default=nw=1', path])
+    const w = /width=(\d+)/.exec(probe.stdout)?.[1], h = /height=(\d+)/.exec(probe.stdout)?.[1], d = Number(/duration=([\d.]+)/.exec(probe.stdout)?.[1] ?? 0)
+    return w && h ? `${w} × ${h} · ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}` : ''
+  }
+  const size = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', path])
+  const w = /pixelWidth: (\d+)/.exec(size.stdout)?.[1], h = /pixelHeight: (\d+)/.exec(size.stdout)?.[1]
+  return w && h ? `${w} × ${h}` : ''
+}
+
+const infos = new Map<string, Promise<string>>()
+
+// One PDF page as a picture, made as any other from the PNG pdftoppm writes, which is deleted at once.
+// -scale-to bounds the page whatever its paper size (a poster, a scan), so a big PDF costs one bounded page.
+const pdfPages = new Map<string, number>()
+async function pdfCount($: EngineInterface, path: string, mtime: number) {
+  const id = `${path}@${mtime}`
+  let pages = pdfPages.get(id)
+  if (pages === undefined) {
+    // process.run rejects when the program cannot start: poppler is not installed.
+    const info = await $.process.run(['pdfinfo', path]).catch(() => { throw new Error('poppler is missing: brew install poppler') })
+    if (info.exitCode !== 0) throw new Error(info.stderr.trim() || 'pdfinfo could not read the PDF')
+    pages = Number(/Pages:\s+(\d+)/.exec(info.stdout)?.[1] ?? 1)
+    pdfPages.set(id, pages)
+  }
+  return pages
+}
+async function pdfPage($: EngineInterface, path: string, page: number, mtime: number, box: Shape) {
+  const id = `${path}@${mtime}`
+  const pages = await pdfCount($, path, mtime)
+  const at = Math.min(Math.max(1, page), pages)
+  const key = `pdf:${id}@${at}`
+  const hit = cache.get(keyOf(key, WHOLE, box))
+  if (hit) return { picture: await hit, page: at, pages }
+  const out = `${await temp($)}/${Date.now()}-${Math.random().toString(36).slice(2)}`
+  try {
+    const made = await $.process.run(['pdftoppm', '-png', '-scale-to', '2400', '-f', String(at), '-l', String(at), '-singlefile', path, out])
+    if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'pdftoppm could not read the PDF')
+    return { picture: await toPng($, `${out}.png`, WHOLE, box, key), page: at, pages }
+  } finally {
+    await $.process.run(['rm', '-f', `${out}.png`])
+  }
+}
+
+// Claude Code turns a dropped path into [Image #n] before any plugin sees it, so the picture is looked up once, when
+// a new token appears; nothing runs in between. macOS says how long ago the mouse last dragged and a key was last
+// pressed: a drag more recent than any key is a drop (read the drag pasteboard), else it is a paste (read the
+// clipboard). Only the one that is the source is read.
+// JXA wraps ObjC numbers, so counts go through Number(); pasteboard types are spelled as UTIs.
+export const PICTURE_READ = `function run(argv) {
+  ObjC.import('AppKit');
+  ObjC.import('CoreGraphics');
+  const age = type => Number($.CGEventSourceSecondsSinceLastEventType(0, type));
+  const dragged = age(6), key = age(10);
+  const isDrop = dragged < key && dragged < 30;
+  const pb = isDrop ? $.NSPasteboard.pasteboardWithName($.NSPasteboardNameDrag) : $.NSPasteboard.generalPasteboard;
+  const urls = pb.readObjectsForClassesOptions($([$.NSURL]), $({ NSPasteboardURLReadingFileURLsOnlyKey: true }));
+  const out = [];
+  if (urls) for (let i = 0; i < Number(urls.count); i++) out.push(ObjC.unwrap(urls.objectAtIndex(i).path));
+  if (!out.length) {
+    let data = pb.dataForType('public.png');
+    if (data.isNil()) {
+      const tiff = pb.dataForType('public.tiff');
+      if (!tiff.isNil()) data = $.NSBitmapImageRep.imageRepWithData(tiff).representationUsingTypeProperties(4, $({}));
+    }
+    if (!data.isNil() && data.writeToFileAtomically(argv[0], true)) out.push(argv[0]);
+  }
+  return out.join('\\n');
+}`
+// Puts a picture on the clipboard at full size, as PNG: the one kind every app pastes.
+export const PICTURE_COPY = `function run(argv) {
+  ObjC.import('AppKit');
+  const image = $.NSImage.alloc.initWithContentsOfFile(argv[0]);
+  if (image.isNil()) throw new Error('not a picture');
+  const data = /\\.png$/i.test(argv[0]) ? $.NSData.dataWithContentsOfFile(argv[0])
+    : $.NSBitmapImageRep.imageRepWithData(image.TIFFRepresentation).representationUsingTypeProperties(4, $({}));
+  const pb = $.NSPasteboard.generalPasteboard;
+  pb.clearContents;
+  if (!pb.setDataForType(data, 'public.png')) throw new Error('clipboard refused');
+}`
+async function copyPicture($: EngineInterface, path: string) {
+  const done = await $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_COPY, path]).catch(() => undefined)
+  if (done?.exitCode !== 0) return $.ui.toast('Could not copy the picture')
+  await $.ui.toast('Picture copied')
+  await tick($, 'picture')
+}
+// Says on the button itself, for 2 seconds, that what it copies is on the clipboard.
+async function tick($: EngineInterface, id: string) {
+  await update($, copied, () => id)
+  await $.clock.sleep(2000)
+  await update($, copied, v => (v === id ? '' : v))
+}
+const THUMB_COLS = 12
+const THUMB_ROWS = 5
+const MAX_TILES = 8
+// Thumbnails, made once per file, as small PNG bytes: inside tmux Claude Code draws bytes only, never a file source.
+type Thumb = { source: { png: string }; width: number; height: number }
+const thumbs = new Map<string, Promise<Thumb | undefined>>()
+const ready = new Map<string, Thumb | undefined>()
+function thumb($: EngineInterface, file: string) {
+  let made = thumbs.get(file)
+  if (!made) {
+    made = makeThumb($, file).catch(() => undefined)
+    thumbs.set(file, made)
+    // Redraw the strip once it is ready.
+    void made.then(t => { ready.set(file, t); return update($, pasted, l => [...l]) }).catch(() => undefined)
+  }
+  return made
+}
+async function makeThumb($: EngineInterface, file: string): Promise<Thumb> {
+  const pic = await ask($, { kind: 'png', path: file, budget: 512 * 1024, box: { width: 240, height: 240 } })
+  return { source: { png: pic.png }, width: pic.width, height: pic.height }
+}
+
+// The clipboard pictures this process wrote: the only files of the prompt it may delete.
+const ownPastes = new Set<string>()
+// One drop or paste of several files gives them in order; Claude Code may number them in one change or one by one.
+let queue: string[] = []
+let queuedAt = 0
+async function nextPicture($: EngineInterface, n: number) {
+  if (!queue.length || Date.now() - queuedAt > 3000) {
+    const to = `${await temp($)}/paste-${Date.now()}-${n}.png`
+    const r = await $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_READ, to])
+    if (r.stdout.split('\n').includes(to)) ownPastes.add(to)
+    queue = r.stdout.split('\n').filter(f => PICTURE.test(f))
+    queuedAt = Date.now()
+  }
+  return queue.shift()
+}
+
+// Matches the strip to the [Image #n] tokens in the draft: new ones get a picture, removed ones go.
+const resolving = new Set<number>()
+// One lookup at a time: two at once would both find the same picture.
+let looking: Promise<unknown> = Promise.resolve()
+// Counts prompts sent: a lookup that ends after its prompt was sent has no strip to join.
+let sent = 0
+async function syncPasted($: EngineInterface, draft: string) {
+  if (!(await isMac($))) return
+  const tokens = [...draft.matchAll(/\[Image #(\d+)\]/g)].map(m => Number(m[1]))
+  const list = await read($, pasted)
+  const fresh = tokens.filter(n => !list.some(x => x.n === n) && !resolving.has(n))
+  const gone = list.filter(x => !tokens.includes(x.n))
+  if (!fresh.length && !gone.length) return
+  fresh.forEach(n => resolving.add(n))
+  const prompt = sent
+  try {
+    const added: Pasted[] = []
+    for (const n of fresh) {
+      const turn = looking.then(() => nextPicture($, n)).catch(() => undefined)
+      looking = turn
+      const file = await turn
+      if (file && prompt !== sent) await forget($, [file])
+      else if (file) {
+        added.push({ n, file })
+        void thumb($, file)
+      }
+    }
+    await update($, pasted, now => (prompt === sent ? [...now.filter(x => !gone.some(g => g.n === x.n)), ...added].sort((a, b) => a.n - b.n) : now))
+    const open = (await read($, preview)).tabs
+    await forget($, gone.map(x => x.file).filter(f => !open.includes(f)))
+  } finally {
+    fresh.forEach(n => resolving.delete(n))
+  }
+}
+
+// Drops what the strip held for these files: their thumbnails, and a clipboard picture's temp file.
+async function forget($: EngineInterface, files: string[]) {
+  for (const f of files) {
+    thumbs.delete(f)
+    ready.delete(f)
+  }
+  const own = files.filter(f => ownPastes.delete(f))
+  if (own.length) await $.process.run(['rm', '-f', ...own])
+}
+
+const pattern = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+
+// Stops what afplay is playing, then plays `path` unless it was the one playing (the same button stops it).
+async function toggleAudio($: EngineInterface, path: string) {
+  const now = await read($, playing)
+  if (now) await $.process.run(['pkill', '-f', `^afplay ${pattern(now)}$`])
+  await update($, playing, () => (now === path ? '' : path))
+  if (now === path) return
+  // shortcut: process.run stops at its 10-minute cap, so longer audio ends there; a detached player is the upgrade.
+  void $.process.run(['afplay', path], { timeoutMs: 600_000 }).catch(() => undefined).then(() => update($, playing, v => (v === path ? '' : v)))
+}
+
+// A Nerd Font glyph on macOS: Ghostty, kitty and WezTerm carry it. The fonts Windows ships do not, but they have ⧉.
+const copyIcon = async ($: EngineInterface) => ((await isMac($)) ? '\u{F018F}' : '⧉')
+
+// Opens a file in the preview pane: a new tab, or the one that holds it already.
+async function openPreview($: EngineInterface, path: string) {
+  if (!isWhole(path)) return
+  await update($, preview, p => {
+    const at = p.tabs.indexOf(path)
+    return at >= 0 ? { ...p, active: at } : { ...p, tabs: [...p.tabs, path], active: p.tabs.length }
+  })
+  await update($, pdfPageAt, () => 1)
+  // Ask for the widest dock, about half the screen: the engine caps it at 45% of the terminal.
+  await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
+}
+
+// Code in a frame as wide as its longest line: the language on the top line, the copy icon on the right line beside the
+// first row of code. Neither takes room from the code. A press puts the code alone on the clipboard.
+// Both are moved onto the line with a negative margin, not position: absolute: an absolute Box half scrolled out of view
+// sticks to the top row of the screen and covers what is there. What comes later is drawn on top, hence column-reverse.
+function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, source: string, language: string | undefined, key: string, id: string, isDone: boolean, code: JSX.Element, icon: string) {
+  const { Box, Button, Text } = ui
+  return (
+    <Box key={`${key}-row`} flexDirection="column-reverse" alignSelf="flex-start">
+      <Box flexDirection="row">
+        <Box borderStyle="round" borderColor={C.frame} paddingX={2} paddingY={1} flexDirection="column">
+          {/* Room for the language over tiny code; the engine refuses minWidth on a Box that holds its own drawing. */}
+          {language && <Box width={language.length} height={0} />}
+          {code}
+        </Box>
+        {/* A space each side pads the box the pointer highlights, and gives the wide glyph its second cell. */}
+        <Box marginTop={2} marginLeft={-2} flexShrink={0} width={3}>
+          <Button key={key} plain label="copy" onPress={async () => {
+            const { isCopied } = await $.ui.copy({ text: source, surface })
+            if (!isCopied) return $.ui.toast('Copy failed')
+            await tick($, id)
+          }}>
+            {isDone ? <Text color={C.done}> ✓ </Text> : <Text dimColor>{` ${icon} `}</Text>}
+          </Button>
+        </Box>
+      </Box>
+      {language && <Box marginBottom={-1} marginLeft={2} marginRight={4} height={1}><Text dimColor>{` ${language} `}</Text></Box>}
+    </Box>
+  )
+}
+
+// A file of more pieces than this is drawn by Claude Code whole.
+const MANY = 600
+// A Markdown file as a page `columns` wide. Claude Code's Markdown draws every run of text, so bold, code and links look
+// as they do in a reply.
+function page($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, text: string, path: string, columns: number, done: string, icon: string) {
+  const { Box, Text, Markdown } = ui
+  const dir = path.slice(0, path.lastIndexOf('/'))
+  // The pane keeps a column for its scroll mark.
+  const room = columns - 1
+  // A drawing holds 100,000 characters: the lines drawn across the page get what the text leaves.
+  let spare = Math.min(20_000, 96_000 - text.length)
+  const across = (wide = room, isFaint = false) => ((spare -= wide) > 0 ? <Text color={isFaint ? 'subtle' : C.frame}>{'─'.repeat(wide)}</Text> : undefined)
+  // It also holds 20,000 elements, and scrolls slower the more there are: past these many cells a table is plain text.
+  let cells = 600
+  const prose = (md: string, key: string, isDim = false) => (
+    <Markdown key={key} dimColor={isDim} text={linkable(beside(md, dir))} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
+  )
+  // A cell that starts as a list or a heading would be drawn as one.
+  const cell = (md: string) => md.replace(/^([-+*#>])(?=\s)/, '\\$1').replace(/^(\d+)([.)])(?=\s)/, '$1\\$2')
+  // Most cells hold plain words, bold and code: one Text each, far lighter to scroll than a Markdown.
+  const words = (md: string, key: string) => (isSimple(md) && !/https?:|~~|&\w+;/.test(md)
+    ? <Text>{spans(md).map(s => (s.kind === 'bold' ? <Text bold color={C.bold}>{s.text}</Text> : s.kind === 'code' ? <Text color={C.code}>{s.text}</Text> : s.text))}</Text>
+    : prose(cell(md), key))
+  const draw = (p: Piece, i: number) => {
+    if (p.kind === 'heading') {
+      const title = <Text bold color={p.level === 1 ? C.link : p.level === 2 ? C.code : undefined}>{p.text}</Text>
+      return p.level === 1 ? <Box flexDirection="column">{title}{across()}</Box> : title
+    }
+    if (p.kind === 'rule') return across()
+    if (p.kind === 'fence') {
+      const m = /^[`~]+\s*(\S*)[^\n]*\n([\s\S]*?)\n?[`~]+$/.exec(p.text)
+      const id = `md-code-${i}`
+      return framed($, ui, surface, m?.[2] ?? p.text, m?.[1] || undefined, id, id, done === id, <Markdown text={p.text} />, icon)
+    }
+    if (p.kind === 'check') return (
+      <Box flexDirection="row" marginLeft={p.indent}>
+        <Box width={2} flexShrink={0}><Text color={p.isDone ? C.done : undefined}>{p.isDone ? '☑' : '☐'}</Text></Box>
+        <Box flexShrink={1}>{prose(p.text, `md-${i}`, p.isDone)}</Box>
+      </Box>
+    )
+    if (p.kind === 'table') {
+      const widths = columnsOf(p.head, p.rows, room)
+      const wide = widths && widths.reduce((n, w) => n + w + 2, -2)
+      const isLong = (cells -= p.rows.length * p.head.length) < 0
+      if (isLong) return widths
+        ? <Box flexDirection="column"><Text bold>{flat([p.head], widths)}</Text>{across(wide)}<Text>{flat(p.rows, widths)}</Text></Box>
+        : <Text>{p.rows.map(row => row.map((c, at) => `${p.head[at]}: ${c}`).join('\n')).join('\n\n')}</Text>
+      // Too many columns for the page: each row becomes a list of its own, every value under its column's name.
+      if (!widths) return (
+        <Box flexDirection="column">
+          {p.rows.map((row, r) => (
+            <Box flexDirection="column" marginTop={r ? 1 : 0}>
+              {row.map((c, at) => c && prose(p.head[at] ? `**${p.head[at]!.replace(/\*\*/g, '')}:** ${c}` : c, `md-${i}-${r}-${at}`))}
+            </Box>
+          ))}
+        </Box>
+      )
+      const isTall = p.rows.some(row => row.some((c, at) => c.length > widths[at]!))
+      return (
+        <Box flexDirection="column">
+          <Box flexDirection="row">{p.head.map((name, at) => <Box width={widths[at]!} flexShrink={0} marginRight={at < widths.length - 1 ? 2 : 0}><Text bold>{name.replace(/\*\*|`/g, '') || ' '}</Text></Box>)}</Box>
+          {across(wide)}
+          {p.rows.map((row, r) => (
+            <Box flexDirection="column">
+              {/* Rows of several lines are told apart by a faint line. */}
+              {r > 0 && isTall && (across(wide, true) ?? <Text> </Text>)}
+              <Box flexDirection="row">
+                {row.map((c, at) => <Box width={widths[at]!} flexShrink={0} marginRight={at < widths.length - 1 ? 2 : 0}>{c ? words(c, `md-${i}-${r}-${at}`) : <Text> </Text>}</Box>)}
+              </Box>
+            </Box>
+          ))}
+        </Box>
+      )
+    }
+    const parts = spread(p.text, room)
+    return <Box flexDirection="column" marginLeft={p.indent}>{parts.map((t, at) => <Box marginTop={at ? 1 : 0}>{prose(t, `md-${i}-${at}`)}</Box>)}</Box>
+  }
+  const all = pieces(text)
+  if (all.length > MANY) return <Box flexDirection="column" paddingTop={1}>{prose(text, 'md-whole')}</Box>
+  return (
+    <Box flexDirection="column" paddingTop={1}>
+      {all.map((p, i) => <Box flexDirection="column" marginTop={!i ? 0 : p.kind === 'heading' && p.level <= 2 ? 2 : p.gap || all[i - 1]!.kind === 'heading' ? 1 : 0}>{draw(p, i)}</Box>)}
+    </Box>
+  )
+}
+
+// Sending a picture to the terminal holds the screen up, so a reply passing by in a scroll keeps only its pictures' places,
+// and gets them once the transcript has been still for STILL ms with the reply on screen.
+const STILL = 100
+const onScreen = new Map<string, string>()
+const waiting = new Set<string>()
+const shown = new Set<string>()
+const looked = new Set<string>()
+let movedAt = 0
+async function stillness($: EngineInterface) {
+  for (let left = STILL; left > 0; left = movedAt + STILL - Date.now()) await $.clock.sleep(left)
+}
+// Puts the files into a drawn reply's empty places without drawing the reply again, which would make the transcript jump.
+// The drawing is on screen a moment after it is answered, so a refusal is tried again.
+async function swapIn($: EngineInterface, id: string, pictures: (Picture | undefined)[]) {
+  await Promise.all(pictures.map(async (p, i) => {
+    if (!p?.file) return
+    for (let turn = 0; turn < 8 && onScreen.has(id); turn++) {
+      const done = await $.ui.blit({ requestId: id, key: `view-${i}`, source: { file: p.file, format: 'png' } })
+      if (!('deny' in done)) return
+      await $.clock.sleep(25)
+    }
+  }))
+}
+async function showPictures($: EngineInterface, id: string, paths: string[], budget: number) {
+  if (waiting.has(id)) return
+  waiting.add(id)
+  try {
+    if (paths.some(f => !shapes.has(f))) {
+      await measure($, paths)
+      await update($, loaded, n => n + 1)
+    }
+    await stillness($)
+    if (!onScreen.has(id)) return
+    await Promise.all(paths.map(path => toPng($, path, budget, INLINE).catch(() => undefined)))
+    if (!onScreen.has(id)) return
+    shown.add(id)
+    await update($, loaded, n => n + 1)
+  } finally {
+    waiting.delete(id)
+  }
+}
+
+// The replies drawn last just outside the screen: the next ones a scroll shows. Their pictures are converted in the pause
+// before it, one at a time.
+const near = new Map<string, { paths: string[]; budget: number }>()
+const NEAR = 4
+let isWarming = false
+async function warm($: EngineInterface) {
+  if (isWarming) return
+  isWarming = true
+  try {
+    await stillness($)
+    for (const [id, { paths, budget }] of [...near].reverse()) {
+      near.delete(id)
+      for (const path of paths) await toPng($, path, budget, INLINE).catch(() => undefined)
+      if (Date.now() - movedAt < STILL) return
+    }
+  } finally {
+    isWarming = false
+  }
+}
+
+// While the person drags the pane's edge, each step would send the picture again and hold the screen up: its place stays
+// empty, and it is fitted once the edge has been still for a moment. (Codex fits on release, which no event tells here.)
+const EDGE_STILL = 250
+let paneSize = ''
+let fittedSize = ''
+let resizedAt = 0
+let isSettling = false
+let held: { path: string; size: string; picture: Picture } | undefined
+async function settlePane($: EngineInterface) {
+  if (isSettling) return
+  isSettling = true
+  try {
+    for (let left = EDGE_STILL; left > 0; left = resizedAt + EDGE_STILL - Date.now()) await $.clock.sleep(left)
+    fittedSize = paneSize
+    await update($, loaded, n => n + 1)
+  } finally {
+    isSettling = false
+  }
+}
+// The lines that items of these widths take where they wrap.
+export function wrapped(widths: number[], columns: number) {
+  let lines = 1
+  let used = 0
+  for (const w of widths) {
+    if (used && used + w > columns) {
+      lines++
+      used = 0
+    }
+    used += w
+  }
+  return lines
+}
+
+// A reply with pictures, audio or links to local files; undefined leaves it to Claude Code.
+async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>) {
+  const hasPictures = await isMac($)
+  const parts = blocks(e.props.text, C === PALETTES.theme).map(p =>
+    p.kind === 'image' && !hasPictures ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
+  if (parts.every(p => p.kind === 'markdown' && !hasLocal(p.text))) return undefined
+  const ui = $.ui.resolve(e)
+  const { Box, Text, Markdown, Button, Image } = ui
+  // Each call here delays the row's first drawing, so only what this reply shows is asked for.
+  const hasCode = parts.some(p => p.kind === 'markdown' && p.text.startsWith('```'))
+  const done = hasCode ? await read($, copied) : ''
+  const icon = hasCode ? await copyIcon($) : ''
+  const nowPlaying = parts.some(p => p.kind === 'image' && AUDIO.test(p.path)) ? await read($, playing) : ''
+  const width = Math.max(20, (e.viewport?.columns ?? 80) - 6)
+  const fence = (text: string, key: string) => {
+    const m = /^```(\S*)[^\n]*\n?([\s\S]*?)\n?```[^\n]*$/.exec(text)
+    const source = m?.[2] ?? text
+    const id = `${e.requestId}:${key}`
+    // Markdown, not Code: it is the renderer of Claude Code's own replies, so the highlighting is the same.
+    return framed($, ui, e.surface, source, m?.[1] || undefined, key, id, done === id, <Markdown text={text} />, icon)
+  }
+  const line = (s: Span[]) => (
+    <Text>
+      {s.map(p => (p.kind === 'bold' ? <Text bold color={C.bold}>{p.text}</Text> : p.kind === 'code' ? <Text color={C.code}>{p.text}</Text> : p.text))}
+    </Text>
+  )
+  // Inline pictures, as Codex draws `![alt](path)`; a click opens the preview pane.
+  // Share the tree's 2 MiB among the reply's pictures, with a little room for everything else.
+  const budget = Math.floor(WHOLE / Math.max(1, parts.filter(p => p.kind === 'image').length))
+  const paths = parts.flatMap(p => (p.kind === 'image' ? [p.path] : []))
+  await Promise.all(paths.map(async f => {
+    // Once a reply, not once a drawing: a newer reply may show the same file, saved again.
+    const seenAs = `${e.requestId}:${f}`
+    if (!looked.has(seenAs) || !stamps.has(f)) {
+      await look($, f)
+      if (stamps.has(f)) looked.add(seenAs)
+    }
+    if (/\.png$/i.test(f) && !shapes.has(f)) await peek($, f).catch(() => undefined)
+  }))
+  const isReady = paths.every(f => finished.has(keyOf(f, budget, INLINE)) || (shapes.has(f) && !shapes.get(f)))
+  // Off the fullscreen layout a row scrolled away is never drawn again, so it is drawn whole at once.
+  const swaps = isDirect && !!e.viewport?.isFullscreen
+  const isShown = !e.viewport?.isFullscreen || (isReady && (isDirect || shown.has(e.requestId)))
+  if (paths.length && !isShown) {
+    if (e.props.onScreen) {
+      await read($, loaded)
+      void ask($, { kind: 'show', id: e.requestId, paths, budget }).catch(() => undefined)
+    } else if (!isReady) {
+      near.delete(e.requestId)
+      near.set(e.requestId, { paths, budget })
+      for (const old of [...near.keys()].slice(0, -NEAR)) near.delete(old)
+      void ask($, { kind: 'warm' }).catch(() => undefined)
+    }
+  }
+  const pictures = await Promise.all(parts.map(async (p): Promise<Picture | undefined> => {
+    if (p.kind !== 'image') return undefined
+    if (isShown && !swaps) return ask($, { kind: 'png', path: p.path, budget, box: INLINE }).catch(() => undefined)
+    // Not a PNG and not measured yet, as in a new reply: most are near 16:9.
+    const shape = shapes.has(p.path) ? shapes.get(p.path) : { width: 16, height: 9 }
+    return shape && { png: '', ...shape }
+  }))
+  if (swaps && isReady && e.props.onScreen) void ask($, { kind: 'swap', id: e.requestId, pictures: parts.map(p => (p.kind === 'image' ? finished.get(keyOf(p.path, budget, INLINE)) : undefined)) }).catch(() => undefined)
+  // The empty place is a clear picture, not a Box: another kind of element in its stead makes the transcript jump.
+  const drawn = (picture: Picture, columns: number, rows: number, alt: string, i: number) =>
+    <Image key={`view-${i}`} source={sourceOf(picture)} columns={columns} rows={rows} alt={alt} />
+  const image = (p: Extract<Block, { kind: 'image' }>, i: number) => {
+    const picture = pictures[i]
+    if (!picture) return <Text dimColor>{p.alt || p.path} ({p.path})</Text>
+    if (AUDIO.test(p.path)) {
+      // An audio card: play/pause through the Mac's speakers, the name and length, and its waveform.
+      const isPlaying = nowPlaying === p.path
+      const where = p.path.replace(/^\/Users\/[^/]+/, '~')
+      // Wide enough for the whole path on one line (one space in, as the button's label), within the reply.
+      const card = Math.min(width, Math.max(60, where.length + 5))
+      return (
+        <Box borderStyle="round" borderColor={C.frame} paddingX={1} flexDirection="column" width={card}>
+          <Box key={`audio-${i}-row`} flexDirection="row">
+            <Button key={`audio-${i}`} plain onPress={() => toggleAudio($, p.path)}>
+              <Text color={isPlaying ? C.done : C.link}>{isPlaying ? ' ■ Stop ' : ' ▶ Play '}</Text>
+            </Button>
+            <Text> {p.alt || p.path.split('/').pop()}</Text>
+            <Text dimColor>{lengths.get(p.path) ? ` · ${lengths.get(p.path)}` : ''}</Text>
+          </Box>
+          <Text dimColor>{` ${where}`}</Text>
+          <Box paddingLeft={1}>{drawn(picture, card - 6, Math.max(2, Math.round(((card - 6) * picture.height) / picture.width / 2)), p.path, i)}</Box>
+        </Box>
+      )
+    }
+    const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width), height: PLACE.height })
+    // A button starts one column in; the picture lines up with the text.
+    const thumb = (
+      <Box marginLeft={-1}>
+        <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={() => openPreview($, p.path)}>
+          {drawn(picture, columns, rows, p.alt || p.path, i)}
+        </Button>
+      </Box>
+    )
+    if (!VIDEO.test(p.path)) return thumb
+    // A video is a still frame here; its button plays it in the Mac's own player.
+    return (
+      <Box flexDirection="column">
+        {thumb}
+        <Box key={`play-${i}-row`}>
+          <Button key={`play-${i}`} plain onPress={async () => { await openFile($, p.path) }}>
+            <Text color={C.link}> ▶ Open </Text>
+          </Button>
+        </Box>
+      </Box>
+    )
+  }
+  const markdown = (text: string, i: number) =>
+    hasLocal(text) ? (
+      <Markdown key={`md-${i}`} text={linkable(text)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
+    ) : (
+      <Markdown text={text} />
+    )
+  // Same gutter as the built-in reply: the bullet on a reply's first block, two columns otherwise.
+  return (
+    <Box flexDirection="row" marginTop={1}>
+      <Box width={2} flexShrink={0}><Text color="text-primary">{e.props.isFirstOfReply ? '●' : ' '}</Text></Box>
+      <Box flexDirection="column" flexGrow={1}>
+        {parts.map((p, i) => (
+          <Box marginTop={i ? 1 : 0} flexDirection="column">
+            {p.kind === 'image' ? image(p, i)
+              : p.kind === 'markdown' ? (
+                p.text.startsWith('```') ? fence(p.text, `copy-${i}`) : markdown(p.text, i)
+              ) : p.kind === 'para' ? line(p.spans) : p.items.map(item => (
+                <Box flexDirection="row">
+                  <Box width={item.marker.length + 1} flexShrink={0}><Text>{item.marker}</Text></Box>
+                  {line(item.spans)}
+                </Box>
+              ))}
+          </Box>
+        ))}
+      </Box>
+    </Box>
+  )
+}
+
+// What Claude is told, so a file it wants seen can be seen: without it, it leaves a bare path. Where no picture is drawn,
+// every file is a link. The text never changes within a session, which keeps the prompt cache.
+export const showing = (hasPictures: boolean) => `# Showing files
+
+The person reads your replies in a terminal that opens local files. A file you read is shown only to you. So when you made a file for them, or they asked to see one, put it in the reply${hasPictures ? `:
+
+- Picture, video or audio: ![description](/full/path) on a line of its own. It is drawn in place.
+- PDF, Markdown and any other file: [name](/full/path). One click opens it beside the chat.` : ' as [name](/full/path). One click opens it beside the chat.'}
+
+Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
+
+export const register: Register = (on, options) => {
+  C = PALETTES[String(options.palette)] ?? PALETTES.theme!
+  if (options.tellClaude !== false) {
+    on('prompt.compose', async ($, e, next) => {
+      const { sections } = await next(e)
+      if (!e.surfaces.includes('terminal')) return { sections }
+      return { sections: [...sections, { id: 'pretty-chat:showing-files', text: showing(await isMac($)), scope: 'session' as const }] }
+    })
+  }
+  on('prompt.edit', async ($, e, next) => {
+    const box = await next(e)
+    if (/\[Image #/.test(e.text + box.text)) await syncPasted($, box.text)
+    return box
+  })
+
+  on('prompt.change', async ($, e, next) => {
+    const done = await next(e)
+    await syncPasted($, e.text)
+    return done
+  })
+
+  on('prompt.submit', async ($, e, next) => {
+    const list = await read($, pasted)
+    const open = (await read($, preview)).tabs
+    sent++
+    await update($, pasted, () => [])
+    queue = []
+    await forget($, list.map(x => x.file).filter(f => !open.includes(f)))
+    thumbs.clear()
+    ready.clear()
+    return next(e)
+  })
+
+  // Small thumbnails of the draft's pictures, side by side above the prompt.
+  on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
+    const list = await read($, pasted)
+    if (e.surface !== 'terminal' || e.props.hasSurvey || !list.length) return next(e)
+    const { Box, Button, Text, Image } = $.ui.resolve(e)
+    // At most MAX_TILES tiles, and no more bytes than one drawing holds (2 MiB): past that the band is refused whole.
+    let bytes = 0
+    const tiles = list.filter((x, i) => {
+      bytes += (ready.get(x.file)?.source.png.length ?? 0) * 0.75
+      return i < MAX_TILES && bytes <= 1.9 * 1024 * 1024
+    })
+    const more = list.length - tiles.length
+    return (
+      <Box flexDirection="row" flexWrap="wrap" gap={1}>
+        {more > 0 && <Box key="paste-more" height={THUMB_ROWS + 3} alignItems="center"><Text dimColor>{`+${more} more`}</Text></Box>}
+        {tiles.map(x => {
+          const pic = ready.get(x.file)
+          if (!ready.has(x.file)) void thumb($, x.file)
+          // Every tile has the same 12×5 frame; the picture keeps its shape inside it, centered.
+          let cols = THUMB_COLS
+          let rows = pic ? Math.max(1, Math.round((cols * pic.height) / pic.width / 2)) : THUMB_ROWS
+          if (pic && rows > THUMB_ROWS) {
+            rows = THUMB_ROWS
+            cols = Math.max(1, Math.round((rows * 2 * pic.width) / pic.height))
+          }
+          return (
+            <Button key={`paste-${x.n}`} plain label={`Image #${x.n}`} onPress={() => openPreview($, x.file)}>
+              <Box flexDirection="column" borderStyle="single" borderColor={C.frame}>
+                <Box width={THUMB_COLS} height={THUMB_ROWS} justifyContent="center" alignItems="center">
+                  {pic ? <Image source={pic.source} columns={cols} rows={rows} alt={`Image #${x.n}: ${x.file.split('/').pop()}`} />
+                    : <Text dimColor>{ready.has(x.file) ? '?' : '…'}</Text>}
+                </Box>
+                <Text dimColor>{`#${x.n}`}</Text>
+              </Box>
+            </Button>
+          )
+        })}
+      </Box>
+    )
+  })
+
+  on('session.start', async ($, e, next) => {
+    home = await findHome($).catch(() => '')
+    await learnTerminal($).catch(() => undefined)
+    void serve($)
+    void measureSession($).catch(() => undefined)
+    if (await isMac($)) void sweep($).catch(() => undefined)
+    await $.command.register({ name: 'preview', description: 'Open a file (md, pdf, picture, video, audio) in the preview pane: /preview <path>' }).catch(() => undefined)
+    // Watch the active tab: a save redraws the preview.
+    $.clock.every(1000, async () => {
+      const p = await read($, preview)
+      const path = p.tabs[p.active]
+      if (!path || !(await $.fs.exists(path))) return
+      const { mtimeMs } = await $.fs.stat(path)
+      if (mtimeMs !== (await read($, seen))) await update($, seen, () => mtimeMs)
+    })
+    return next(e)
+  })
+
+  // /clear and a resume end a session too, and the process goes on: what is forgotten here is made again when it is drawn.
+  on('session.end', async ($, e, next) => {
+    const files = [...[...finished.values()].flatMap(p => (p?.file ? [p.file] : [])), ...ownPastes]
+    cache.clear()
+    finished.clear()
+    ownPastes.clear()
+    const goesOn = e.reason === 'clear' || e.reason === 'resume' || e.reason === 'unload'
+    if (!goesOn && tempDir) await temp($).then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
+    else if (files.length) await $.process.run(['rm', '-f', ...files]).catch(() => undefined)
+    return next(e)
+  })
+
+  on('session.load', async ($, e, next) => {
+    const done = await next(e)
+    void measureSession($).catch(() => undefined)
+    return done
+  })
+
+  on('command.run', { command: 'preview' }, async ($, e) => {
+    let path = e.args.trim().replace(/^["']|["']$/g, '')
+    if (!path) return { text: 'Usage: /preview <path>' }
+    if (/^~[\\/]/.test(path)) path = home + path.slice(1)
+    else if (!/^(\/|[A-Za-z]:[\\/])/.test(path)) path = `${await $.session.cwd()}/${path}`
+    path = slashed(path)
+    if (!(await $.fs.exists(path))) return { text: `No such file: ${path}` }
+    await openPreview($, path)
+    return { text: `Preview: ${path}` }
+  })
+
+  on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
+    if (e.surface !== 'terminal' || !e.props.isClosed) return next(e)
+    const block = await next(e)
+    const id = `${e.requestId}:copy`
+    return framed($, $.ui.resolve(e), e.surface, e.props.source, e.props.language || undefined, 'copy', id, (await read($, copied)) === id, block, await copyIcon($))
+  })
+
+  // Pictures make a reply taller, and the transcript jumps when a row changes height on screen: these are ours from their
+  // first drawing, at their final height.
+  on('ui.render', { component: 'AssistantMessage', props: { text: PICTURES } }, async ($, e, next) => {
+    // A phone or desktop attached to the session draws its own rows.
+    if (e.surface !== 'terminal') return next(e)
+    // A drawing with the same rows on screen is not a scroll: a picture has arrived.
+    const rows = e.props.onScreen ? `${e.props.onScreen.first}-${e.props.onScreen.last}` : ''
+    if (rows !== (onScreen.get(e.requestId) ?? '')) movedAt = Date.now()
+    if (rows) onScreen.set(e.requestId, rows)
+    else {
+      onScreen.delete(e.requestId)
+      shown.delete(e.requestId)
+    }
+    return (await drawReply($, e)) || next(e)
+  })
+  // Nothing says the transcript scrolls, but the rows at the screen's edges report what of them shows: any change is a scroll.
+  on('ui.render', { component: ['AssistantMessage', 'UserMessage', 'ToolUse'], props: { onScreen: {} } }, ($, e, next) => {
+    if (e.surface === 'terminal') movedAt = Date.now()
+    return next(e)
+  })
+  // The rest keeps its height, so Claude Code draws it first and these take over on screen.
+  const text = C === PALETTES.theme ? LINKS : COLORED
+  on('ui.render', { component: 'AssistantMessage', props: { text, onScreen: {} } }, async ($, e, next) => (e.surface === 'terminal' && (await drawReply($, e))) || next(e))
+  // Off the fullscreen layout nothing says what is on screen, and the terminal itself scrolls.
+  on('ui.render', { component: 'AssistantMessage', viewport: { isFullscreen: false }, props: { text } }, async ($, e, next) => (e.surface === 'terminal' && (await drawReply($, e))) || next(e))
+
+  // The preview pane: tabs, an info line, the picture, and Codex's keys.
+  on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    const ui = $.ui.resolve(e)
+    const { Box, Text, Button, Image } = ui
+    const p: Preview = await read($, preview)
+    // Read so that a save draws the pane again; the file itself says when it was saved.
+    await read($, seen)
+    const path = p.tabs[p.active]
+    if (!path) return <Text dimColor>Nothing to preview.</Text>
+    const mtime = await look($, path)
+    const name = (f: string) => f.split('/').pop() ?? f
+    const short = (f: string) => (name(f).length > 18 ? `${name(f).slice(0, 8)}…${name(f).slice(-8)}` : name(f))
+    const ext = (name(path).split('.').pop() ?? '').toUpperCase()
+    const isMd = MARKDOWN.test(path)
+    const canShow = (await isMac($)) && (PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path))
+    const isPdf = canShow && PDF.test(path)
+    const isAudio = canShow && AUDIO.test(path)
+    const isPlaying = isAudio && (await read($, playing)) === path
+    // One column of room on each side, and a row above and below the picture.
+    const columns = Math.max(10, e.props.bodyColumns - 2)
+    const isPicture = PICTURE.test(path)
+    const named = (key: string, what: string) => <Text><Text color="permission">{key}</Text><Text dimColor>: {what}</Text></Text>
+    // As wide as the words it stands in for, so nothing moves.
+    const done = await read($, copied)
+    const said = (id: string, what: string) => (done === id ? <Text color={C.done}>{'✓ copied'.padEnd(what.length)}</Text> : <Text dimColor>{what}</Text>)
+    const has = (is: boolean, wide: number, item: () => JSX.Element) => (is ? [{ wide, item: item() }] : [])
+    const pages = isPdf ? await pdfCount($, path, mtime).catch(() => 1) : 1
+    const turn = (by: number) => update($, pdfPageAt, n => Math.min(Math.max(1, n + by), pages))
+    // Each with the cells it takes, for the lines they wrap into.
+    const keys = [
+      ...has(true, 10, () => named('esc', 'close')),
+      ...has(true, 12, () => <Button key="copy-path" plain hotkey="c" onPress={async () => {
+        const { isCopied } = await $.ui.copy({ text: path, surface: e.surface })
+        await $.ui.toast(isCopied ? 'Path copied' : 'Copy failed')
+        if (isCopied) await tick($, 'path')
+      }}>{said('path', 'copy path')}</Button>),
+      ...has(isAudio, 11, () => <Button key="play" plain onPress={() => toggleAudio($, path)}>{named('space', isPlaying ? 'stop' : 'play')}</Button>),
+      ...has(canShow && isPicture, 21, () => <Button key="copy-picture" plain onPress={() => copyPicture($, path)}><Text><Text color="permission">shift+c</Text><Text dimColor>: </Text>{said('picture', 'copy picture')}</Text></Button>),
+      ...has(true, 12, () => <Button key="show-path" plain hotkey="p" onPress={() => update($, preview, q => ({ ...q, showPath: !q.showPath }))}><Text dimColor>{p.showPath ? 'hide' : 'show'} path</Text></Button>),
+      ...has(true, 7, () => <Button key="open" plain hotkey="o" onPress={async () => { await openFile($, path) }}><Text dimColor>open</Text></Button>),
+      ...has(pages > 1, 12, () => <Button key="pdf-prev" plain hotkey="[" onPress={() => turn(-1)}><Text dimColor>prev page</Text></Button>),
+      ...has(pages > 1, 12, () => <Button key="pdf-next" plain hotkey="]" onPress={() => turn(1)}><Text dimColor>next page</Text></Button>),
+      ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
+    ]
+    const lines = wrapped(p.tabs.map(t => short(t).length + 6), columns) + 1 + (p.showPath ? Math.ceil(path.length / columns) : 0) + wrapped(keys.map(k => k.wide + 3), columns)
+    const bodyRows = e.props.scroll?.bodyRows ?? (e.viewport?.rows ?? 30) - 4
+    const room = { width: columns, height: Math.max(4, bodyRows - lines - 2) }
+    const seat = `${e.props.bodyColumns}x${bodyRows}`
+    if (seat !== paneSize) {
+      paneSize = seat
+      resizedAt = Date.now()
+    }
+    fittedSize ||= seat
+    const isDragged = canShow && fittedSize !== seat && held?.path === path
+    if (isDragged) {
+      await read($, loaded)
+      void ask($, { kind: 'settle' }).catch(() => undefined)
+    } else fittedSize = seat
+    const cell = (await $.state.get({ plugin: 'engine', key: 'cellPixels' })).value ?? CELL
+    const box = { width: Math.round(room.width * cell.width), height: Math.round(room.height * cell.height) }
+    let why = ''
+    const pdf = isPdf && !isDragged ? await ask($, { kind: 'pdf', path, page: await read($, pdfPageAt), mtime, box }).catch((err: Error) => { why = err.message.split('\n')[0] ?? ''; return undefined }) : undefined
+    const picture = isDragged && isDirect ? held!.picture : isPdf ? pdf?.picture : canShow && !isDragged ? await ask($, { kind: 'png', path, budget: WHOLE, box }).catch(() => undefined) : undefined
+    const cells = picture && inCells(picture, room, cell)
+    const size = isDragged ? held!.size : isPdf ? (pdf ? `page ${pdf.page} / ${pdf.pages}` : '') : canShow ? await once(infos, $, `${path}@${mtime}`, () => sizeOf($, path)).catch(() => { infos.delete(`${path}@${mtime}`); return '' }) : ''
+    if (picture) held = { path, size, picture }
+    // shortcut: a long md shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
+    // Reading is bounded too: $.fs.read refuses a whole file over 4 MiB.
+    const mdText = isMd ? await $.fs.read(path, { length: MD_READ }).catch(() => undefined) : undefined
+    // A read that filled its whole length stopped before the file's end.
+    const isCut = mdText !== undefined && (mdText.length > MD_CHARS || new TextEncoder().encode(mdText).length >= MD_READ)
+    const md = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    const close = (at: number) => update($, preview, q => {
+      const tabs = q.tabs.filter((_, i) => i !== at)
+      return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
+    }).then(async () => ((await read($, preview)).tabs.length ? undefined : $.ui.close({ id: PANE })))
+    return (
+      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
+        <Box flexDirection="row" flexWrap="wrap">
+          {p.tabs.map((tab, i) => (
+            <Box key={`tab-${i}-box`} flexDirection="row" marginRight={1}>
+              <Button key={`tab-${i}`} plain hotkey={i < 9 ? String(i + 1) : undefined} onPress={() => openPreview($, tab)}>
+                <Text color={i === p.active ? C.link : undefined} bold={i === p.active} dimColor={i !== p.active}>{`${short(tab)} `}</Text>
+              </Button>
+              <Button key={`close-${i}`} plain onPress={() => close(i)}><Text dimColor>×</Text></Button>
+            </Box>
+          ))}
+        </Box>
+        <Text dimColor>{[ext, size].filter(Boolean).join(' · ')}</Text>
+        {p.showPath && <Text color={C.code}>{path}</Text>}
+        {md !== undefined ? (
+          <Box overflowY="scroll" flexDirection="column">
+            {page($, ui, e.surface, md, path, columns, done, await copyIcon($))}
+            {isCut && <Box marginTop={1}><Text dimColor>Preview cut here: the file is longer. o opens it whole.</Text></Box>}
+          </Box>
+        ) : (
+          <Box flexGrow={1} flexDirection="column" justifyContent="center" alignItems="center" overflow="hidden">
+            {isDragged && !picture ? undefined : picture && cells ? <Image source={sourceOf(picture)} columns={cells.width} rows={cells.height} alt={path} />
+              : <Text dimColor>{canShow || isMd ? `Cannot read ${name(path)}${why ? ` (${why})` : ''}` : `${name(path)} has no preview here; o opens it.`}</Text>}
+          </Box>
+        )}
+        <Box flexDirection="row" flexWrap="wrap">
+          {keys.map((k, i) => <Box key={`key-${i}`} flexShrink={0}>{k.item}{i < keys.length - 1 && <Text dimColor> · </Text>}</Box>)}
+        </Box>
+      </Box>
+    )
+  })
+
+  // Shift+C copies the picture; a hotkey can't tell it from c (copy path), so the key is taken here first. The engine
+  // waits 50 ms for the answer and then stops the hook's calls, so the copy runs after it.
+  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (!(e.key === 'C' || (e.key === 'c' && e.shift)) || e.ctrl || e.meta) return next(e)
+    const p = await read($, preview)
+    const path = p.tabs[p.active]
+    if (!path || !PICTURE.test(path) || !(await isMac($))) return next(e)
+    void copyPicture($, path)
+    return {}
+  })
+
+  // Space plays or stops the audio file shown; like the copy, it runs after the answer.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: 'space' }, async ($, e, next) => {
+    const p = await read($, preview)
+    const path = p.tabs[p.active]
+    if (!path || !AUDIO.test(path) || !(await isMac($))) return next(e)
+    void toggleAudio($, path)
+    return {}
+  })
+
+  // Esc closes the preview wherever the keys are, the pane's own included: while a turn runs the engine would stop the
+  // turn instead. The next Esc, with the preview gone, is Claude Code's again.
+  for (const component of ['Prompt', 'AbovePrompt', 'Pane'] as const)
+    on('ui.key', { component, key: 'escape' }, async ($, e, next) => {
+      // An open completion menu takes the key first.
+      if (e.action?.startsWith('autocomplete:') || !(await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)) return next(e)
+      void $.ui.close({ id: PANE })
+      return {}
+    })
+
+  // Closing the pane (esc, its ×) starts the next preview with no tabs.
+  on('ui.close', async ($, e, next) => {
+    const closed = await next(e)
+    if ((e as { id?: string }).id === PANE) {
+      held = undefined
+      fittedSize = ''
+      // What its tab was playing has no stop button any more.
+      const now = await read($, playing)
+      if (now && (await read($, preview)).tabs.includes(now)) await toggleAudio($, now)
+      await update($, preview, q => ({ ...q, tabs: [], active: 0 }))
+    }
+    return closed
+  })
+}

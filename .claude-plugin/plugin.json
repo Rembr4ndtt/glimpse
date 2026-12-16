@@ -1,0 +1,38 @@
+{
+  "name": "pretty-chat",
+  "version": "0.27.2",
+  "description": "Code blocks with a frame and a copy button, pictures inside replies, thumbnails of the pictures you paste, and a side preview for Markdown, PDF and pictures",
+  "author": {
+    "name": "Rembr4ndtt",
+    "url": "https://github.com/Rembr4ndtt"
+  },
+  "repository": "https://github.com/Rembr4ndtt/pretty-chat",
+  "license": "MIT",
+  "keywords": [
+    "mod",
+    "terminal",
+    "markdown",
+    "pdf",
+    "preview",
+    "images"
+  ],
+  "types": "./types/index.d.ts",
+  "userConfig": {
+    "palette": {
+      "type": "string",
+      "title": "Palette",
+      "description": "theme: the colors Claude Code's own replies use, following your light or dark theme. catppuccin: pink bold and green code, tuned for dark terminals.",
+      "options": [
+        "theme",
+        "catppuccin"
+      ],
+      "default": "theme"
+    },
+    "tellClaude": {
+      "type": "boolean",
+      "title": "Tell Claude how to show files",
+      "description": "Adds a short note to Claude's instructions, so files it wants you to see come as pictures or links instead of bare paths. Applies to new sessions.",
+      "default": true
+    }
+  }
+}

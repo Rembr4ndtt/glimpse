@@ -1,0 +1,8 @@
+# Types Claude Code writes when it loads the plugin
+.claude-plugin/types/
+
+# Personal settings and local files
+.claude/
+node_modules/
+*.log
+.DS_Store
