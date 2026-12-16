@@ -185,34 +185,44 @@ async function openFile($: EngineInterface, path: string) {
   if (done?.exitCode !== 0) await $.ui.toast(`Could not open ${path}`)
 }
 
-// Temp files live in the person's own temp folder (0700 on macOS; on Linux the cache folder), never in the shared /tmp, in
-// a folder named for this Claude Code process: loading the plugin anew, which a resume does, finds the same one. Machines
-// that share a home folder, such as a container, each get their own: a process number says nothing about another machine.
-const tempRoot = async ($: EngineInterface) => {
-  const line = async (...argv: string[]) => (await $.process.run(argv)).stdout.trim()
-  const own = await line('printenv', 'HOME')
-  const base = (await isMac($)) ? (await line('printenv', 'TMPDIR')) || (await line('getconf', 'DARWIN_USER_TEMP_DIR'))
-    : (await line('printenv', 'XDG_CACHE_HOME')) || (own && `${own}/.cache`)
+// Temp files live in a folder only this account can open (0700), named for this Claude Code process: loading the plugin
+// anew, which a resume does, finds the same one. On macOS it is in the person's own temp folder. On Linux it is in /tmp,
+// with a name nobody can guess or take first: unlike a cache folder, /tmp is of one machine, and no setting moves it.
+const output = async ($: EngineInterface, argv: string[]) => (await $.process.run(argv)).stdout.trim()
+const macRoot = async ($: EngineInterface) => {
+  const base = (await output($, ['printenv', 'TMPDIR'])) || (await output($, ['getconf', 'DARWIN_USER_TEMP_DIR']))
   if (!base) throw new Error('no temp folder of your own')
-  return `${base.replace(/\/$/, '')}/pretty-chat${(await isMac($)) ? '' : `/${(await line('uname', '-n')) || 'here'}`}`
+  return `${base.replace(/\/$/, '')}/pretty-chat`
 }
+const ownFolders = async ($: EngineInterface, name: string, more: string[] = []) =>
+  (await output($, ['find', '-H', '/tmp', '-maxdepth', '1', '-type', 'd', '-name', name, '-user', await output($, ['id', '-u']), '-perm', '700', ...more])).split('\n').filter(Boolean)
 let tempDir: Promise<string> | undefined
 function temp($: EngineInterface) {
   return (tempDir ??= (async () => {
-    const pid = (await $.process.run(['sh', '-c', 'echo $PPID'])).stdout.trim()
-    const dir = `${await tempRoot($)}/${/^\d+$/.test(pid) ? pid : 'shared'}`
-    await $.process.run(['mkdir', '-p', '-m', '700', dir])
+    const said = await output($, ['sh', '-c', 'echo $PPID'])
+    const pid = /^\d+$/.test(said) ? said : 'shared'
+    if (await isMac($)) {
+      const dir = `${await macRoot($)}/${pid}`
+      await $.process.run(['mkdir', '-p', '-m', '700', dir])
+      return dir
+    }
+    const dir = (await ownFolders($, `pretty-chat-${pid}-*`))[0] || (await output($, ['mktemp', '-d', `/tmp/pretty-chat-${pid}-XXXXXXXX`]))
+    if (!dir) throw new Error('no temp folder of your own')
     return dir
   })())
 }
-// Removes the folders of processes that are gone, as after a crash, and what older versions left loose.
+// Removes the folders of processes that are gone, as after a crash, and what older versions left loose. On Linux a day
+// passes first: a container may share /tmp, and its processes don't show here.
 async function sweep($: EngineInterface) {
-  const root = await tempRoot($)
-  const names = (await $.process.run(['ls', root])).stdout.split('\n').filter(n => /^\d+$/.test(n))
-  const alive = names.length ? (await $.process.run(['ps', '-o', 'pid=', '-p', names.join(',')])).stdout.split(/\s+/) : []
-  const dead = names.filter(n => !alive.includes(n)).map(n => `${root}/${n}`)
+  const isOnMac = await isMac($)
+  const root = isOnMac ? await macRoot($) : ''
+  const folders = isOnMac ? (await output($, ['ls', root])).split('\n').filter(n => /^\d+$/.test(n)).map(n => `${root}/${n}`) : await ownFolders($, 'pretty-chat-*', ['-mmin', '+1440'])
+  const pidOf = (folder: string) => /(?:\/|pretty-chat-)(\d+)(?:-\w+)?$/.exec(folder)?.[1]
+  const pids = folders.flatMap(f => pidOf(f) ?? [])
+  const alive = pids.length ? (await output($, ['ps', '-o', 'pid=', '-p', pids.join(',')])).split(/\s+/) : []
+  const dead = folders.filter(f => !alive.includes(pidOf(f) ?? ''))
   if (dead.length) await $.process.run(['rm', '-rf', ...dead])
-  await $.process.run(['find', root, '-maxdepth', '1', '-type', 'f', '-mmin', '+1440', '-delete'])
+  if (isOnMac) await $.process.run(['find', root, '-maxdepth', '1', '-type', 'f', '-mmin', '+1440', '-delete'])
 }
 
 // Makes a value once per key, callers at the same time sharing the one run. A failure is tried again after 5 seconds.
