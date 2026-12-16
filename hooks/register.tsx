@@ -18,7 +18,7 @@ const WAVE = '#89b4fa'
 const PANE = 'preview'
 // The copy button just pressed, shown as ✓ for two seconds.
 const copied = atom({ plugin: 'pretty-chat', key: 'copied' } as const, '')
-// The audio file afplay is playing now, '' when none.
+// The audio file playing now, '' when none.
 const playing = atom({ plugin: 'pretty-chat', key: 'playing' } as const, '')
 // The files open in the preview pane, as tabs.
 const preview = atom({ plugin: 'pretty-chat', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
@@ -146,13 +146,26 @@ export function linkable(text: string) {
   })
 }
 
-// Pictures (thumbnails, inline, PDF pages) are macOS only: Claude Code draws them in kitty, Ghostty and iTerm2, not in
-// Windows Terminal, and their tools ship with macOS. Elsewhere a picture is a link and its tab offers to open it.
+// Claude Code draws pictures in kitty, Ghostty and iTerm2, not in Windows Terminal. So on macOS and Linux they are drawn;
+// on Windows and WSL a picture is a link, and its tab offers to open it.
 let os: Promise<string> | undefined
 function platform($: EngineInterface) {
   return (os ??= $.session.info().then(i => i.platform ?? 'macos', () => 'macos'))
 }
 const isMac = async ($: EngineInterface) => (await platform($)) === 'macos'
+// macOS reads pictures with the sips it ships; Linux does all of it with ffmpeg, so without ffmpeg files are links there.
+// Looked up once, when the session starts: a program started while something is drawn is stopped when that drawing is done.
+// Reading the answer makes whatever was drawn before it came draw again.
+const hasFfmpeg = atom({ plugin: 'pretty-chat', key: 'hasFfmpeg' } as const, false)
+async function hasDrawing($: EngineInterface) {
+  const on = await platform($)
+  return on === 'linux' ? read($, hasFfmpeg) : on === 'macos'
+}
+async function findFfmpeg($: EngineInterface) {
+  if ((await platform($)) !== 'linux') return
+  const found = await Promise.all(['ffmpeg', 'ffprobe'].map(tool => $.process.run([tool, '-version']).then(r => r.exitCode === 0, () => false)))
+  await update($, hasFfmpeg, () => found.every(Boolean))
+}
 
 const findHome = async ($: EngineInterface) =>
   slashed((await $.process.run((await platform($)) === 'windows' ? ['cmd', '/c', 'echo %USERPROFILE%'] : ['printenv', 'HOME'])).stdout.trim())
@@ -170,10 +183,13 @@ async function openFile($: EngineInterface, path: string) {
   if (done?.exitCode !== 0) await $.ui.toast(`Could not open ${path}`)
 }
 
-// Temp files live in the person's own temp folder (macOS keeps it 0700), never in the shared /tmp, in a folder named for
+// Temp files live in the person's own temp folder (macOS keeps it 0700; on Linux the cache folder), never in the shared /tmp, in a folder named for
 // this Claude Code process: loading the plugin anew, which a resume does, finds the same one.
 const tempRoot = async ($: EngineInterface) => {
-  const base = (await $.process.run(['printenv', 'TMPDIR'])).stdout.trim() || (await $.process.run(['getconf', 'DARWIN_USER_TEMP_DIR'])).stdout.trim()
+  const env = async (name: string) => (await $.process.run(['printenv', name])).stdout.trim()
+  const base = (await isMac($))
+    ? (await env('TMPDIR')) || (await $.process.run(['getconf', 'DARWIN_USER_TEMP_DIR'])).stdout.trim()
+    : (await env('XDG_CACHE_HOME')) || `${await env('HOME')}/.cache`
   if (!base) throw new Error('no temp folder of your own')
   return `${base.replace(/\/$/, '')}/pretty-chat`
 }
@@ -210,11 +226,11 @@ function once<T>(kept: Map<string, Promise<T>>, $: EngineInterface, key: string,
 type Shape = { width: number; height: number }
 // The bytes of a PNG, or the name of one the terminal reads itself.
 type Picture = Shape & { png: string; file?: string }
-// Outside tmux, Ghostty and kitty on this Mac open a picture's file themselves, so only its name is sent: nothing to wait
+// Outside tmux, Ghostty and kitty on this computer open a picture's file themselves, so only its name is sent: nothing to wait
 // for, whatever its size. Elsewhere (tmux, iTerm2, ssh) the bytes go through Claude Code.
 let isDirect = false
 async function learnTerminal($: EngineInterface) {
-  if (!(await isMac($))) return
+  if (!(await hasDrawing($))) return
   const [tmux, pane, ssh, program, term] = await Promise.all(['TMUX', 'TMUX_PANE', 'SSH_CONNECTION', 'TERM_PROGRAM', 'TERM'].map(async name => (await $.process.run(['printenv', name])).stdout.trim()))
   isDirect = opensFiles({ isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' })
 }
@@ -280,8 +296,27 @@ async function measure($: EngineInterface, files: string[]) {
   }
 }
 async function sizes($: EngineInterface, files: string[]): Promise<(Shape | undefined)[]> {
+  if (!(await isMac($))) return Promise.all(files.map(f => pixels($, f)))
   const { stdout } = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', ...files])
   return [...stdout.matchAll(/^\/.*\n +pixelWidth: (\S+)\n +pixelHeight: (\S+)/gm)].map(m => (Number(m[1]) && Number(m[2]) ? { width: Number(m[1]), height: Number(m[2]) } : undefined))
+}
+// The pixels of a picture's or a video's frame. A phone's photo is stored on its side and says how to turn it.
+async function pixels($: EngineInterface, file: string): Promise<Shape | undefined> {
+  if (await isMac($)) {
+    const { stdout } = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', file])
+    const width = Number(/pixelWidth: (\d+)/.exec(stdout)?.[1]), height = Number(/pixelHeight: (\d+)/.exec(stdout)?.[1])
+    return width && height ? { width, height } : undefined
+  }
+  const { stdout } = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:stream_side_data=rotation:frame_side_data=rotation', '-read_intervals', '%+#1', '-show_frames', '-of', 'default=nw=1', file])
+  const width = Number(/width=(\d+)/.exec(stdout)?.[1]), height = Number(/height=(\d+)/.exec(stdout)?.[1])
+  if (!width || !height) return undefined
+  return Math.abs(Number(/rotation=(-?\d+)/.exec(stdout)?.[1] ?? 0)) % 180 === 90 ? { width: height, height: width } : { width, height }
+}
+// `source` as a PNG at `to`, its long side `long` pixels.
+async function scaled($: EngineInterface, source: string, long: number, to: string) {
+  const made = await $.process.run((await isMac($)) ? ['sips', '-s', 'format', 'png', '-Z', String(long), source, '--out', to]
+    : ['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', source, '-frames:v', '1', '-vf', `scale=${long}:${long}:force_original_aspect_ratio=decrease:flags=lanczos`, to])
+  if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'could not read the image')
 }
 // A PNG says its size in its first 24 bytes: quick enough for a reply drawn before it was measured.
 async function peek($: EngineInterface, path: string) {
@@ -293,7 +328,7 @@ async function peek($: EngineInterface, path: string) {
 const picturesIn = (text: string) => blocks(text, true).flatMap(b => (b.kind === 'image' ? [b.path] : []))
 // The pictures of a resumed session, measured before anyone scrolls to them.
 async function measureSession($: EngineInterface) {
-  if (!(await isMac($))) return
+  if (!(await hasDrawing($))) return
   const said = await $.session.messages()
   await measure($, said.flatMap(m => (m.role === 'assistant' && PICTURES.test(m.text) ? picturesIn(m.text) : [])))
 }
@@ -303,11 +338,12 @@ async function measureSession($: EngineInterface) {
 type Job =
   | { kind: 'png'; path: string; budget: number; box: Shape }
   | { kind: 'pdf'; path: string; page: number; mtime: number; box: Shape }
+  | { kind: 'size'; path: string }
   | { kind: 'settle' }
   | { kind: 'show'; id: string; paths: string[]; budget: number }
   | { kind: 'warm' }
   | { kind: 'swap'; id: string; pictures: (Picture | undefined)[] }
-type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; show: void; warm: void; settle: void; swap: void }
+type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void }
 const jobs: { job: Job; done: (value: never) => void; fail: (why: unknown) => void }[] = []
 let wake: (() => void) | undefined
 function ask<K extends Job['kind']>($: EngineInterface, job: Job & { kind: K }): Promise<Results[K]> {
@@ -320,6 +356,7 @@ function ask<K extends Job['kind']>($: EngineInterface, job: Job & { kind: K }):
 function work($: EngineInterface, job: Job): Promise<unknown> {
   if (job.kind === 'png') return toPng($, job.path, job.budget, job.box)
   if (job.kind === 'pdf') return pdfPage($, job.path, job.page, job.mtime, job.box)
+  if (job.kind === 'size') return sizeOf($, job.path)
   if (job.kind === 'warm') return warm($)
   if (job.kind === 'swap') return swapIn($, job.id, job.pictures)
   if (job.kind === 'settle') return settlePane($)
@@ -337,7 +374,7 @@ async function serve($: EngineInterface) {
 // there; the wait after a scroll grows with the bytes too. So one over this size is drawn with the 256 colors that fit it
 // best, about half the size. The preview shows one picture, large: it keeps every color up to a higher size.
 const lightFrom = (box: Shape) => (Math.max(box.width, box.height) > INLINE.width ? 700 * 1024 : 40 * 1024)
-// Any picture macOS reads (or a video's first second) as a PNG under `budget` bytes, no larger than the
+// Any picture sips or ffmpeg reads (or a video's first second) as a PNG under `budget` bytes, no larger than the
 // pixels it is shown in: the terminal scales roughly, sips does it well. Converted once.
 // The Image element's 2 MiB cap holds for a whole tree, so a reply with several pictures splits it.
 function toPng($: EngineInterface, path: string, budget: number, box: Shape, cacheKey = path): Promise<Picture> {
@@ -361,7 +398,9 @@ const KEEP_FILES = 100
 const keyOf = (path: string, budget: number, box: Shape) => `${path}@${stamps.get(path) ?? 0}@${budget}@${box.width}x${box.height}`
 // 256 colors hold no half-transparent edges or shadows. Most screenshots have an alpha channel that is opaque throughout.
 async function isOpaque($: EngineInterface, png: string) {
-  if (/hasAlpha: no/.test((await $.process.run(['sips', '-g', 'hasAlpha', png])).stdout)) return true
+  const has = (await isMac($)) ? (await $.process.run(['sips', '-g', 'hasAlpha', png])).stdout
+    : (await $.process.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=pix_fmt', '-of', 'default=nw=1:nk=1', png])).stdout
+  if (/hasAlpha: no|^(rgb|gray|bgr|pal8)\w*$/m.test(has.trim())) return true
   const alpha = await $.process.run(['ffmpeg', '-loglevel', 'error', '-i', png, '-vf', 'alphaextract,signalstats,metadata=print:key=lavfi.signalstats.YMIN:file=-', '-f', 'null', '-']).catch(() => undefined)
   return /YMIN=255\b/.test(alpha?.stdout ?? '')
 }
@@ -382,13 +421,14 @@ async function convert($: EngineInterface, path: string, budget: number, box: Sh
       const wave = await $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', path, '-filter_complex', `showwavespic=s=1200x160:colors=${WAVE}`, '-frames:v', '1', source])
       if (wave.exitCode !== 0) throw new Error(wave.stderr.trim() || 'ffmpeg could not read the audio')
     }
-    const size = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', source])
-    const full = { width: Number(/pixelWidth: (\d+)/.exec(size.stdout)?.[1] ?? 1), height: Number(/pixelHeight: (\d+)/.exec(size.stdout)?.[1] ?? 1) }
+    const full = (await pixels($, source)) ?? { width: 1, height: 1 }
     const fit = Math.min(1, box.width / full.width, box.height / full.height)
     const long = Math.max(1, Math.round(Math.max(full.width, full.height) * fit))
     if (isDirect && box.width > 240) {
-      const made = fit === 1 && /\.png$/i.test(source) ? await $.process.run(['cp', source, kept]) : await $.process.run(['sips', '-s', 'format', 'png', '-Z', String(long), source, '--out', kept])
-      if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'sips could not read the image')
+      if (fit === 1 && /\.png$/i.test(source)) {
+        const made = await $.process.run(['cp', source, kept])
+        if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'could not read the image')
+      } else await scaled($, source, long, kept)
       return { png: '', file: kept, ...full }
     }
     // A small PNG goes as it is. sips would enlarge it (-Z is a target, not a limit) and make the file bigger.
@@ -397,8 +437,7 @@ async function convert($: EngineInterface, path: string, budget: number, box: Sh
       if (base64.startsWith('iVBORw0KGgo')) return { png: base64, ...full }
     }
     for (const to of [long, long * 0.7, long * 0.5, long * 0.3].map(Math.round).filter(Boolean)) {
-      const made = await $.process.run(['sips', '-s', 'format', 'png', '-Z', String(to), source, '--out', out])
-      if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'sips could not read the image')
+      await scaled($, source, to, out)
       let file = out
       let bytes = (await $.fs.stat(out)).size
       if (bytes > light && (await isOpaque($, out))) {
@@ -428,9 +467,8 @@ async function sizeOf($: EngineInterface, path: string) {
     const w = /width=(\d+)/.exec(probe.stdout)?.[1], h = /height=(\d+)/.exec(probe.stdout)?.[1], d = Number(/duration=([\d.]+)/.exec(probe.stdout)?.[1] ?? 0)
     return w && h ? `${w} × ${h} · ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}` : ''
   }
-  const size = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', path])
-  const w = /pixelWidth: (\d+)/.exec(size.stdout)?.[1], h = /pixelHeight: (\d+)/.exec(size.stdout)?.[1]
-  return w && h ? `${w} × ${h}` : ''
+  const size = await pixels($, path)
+  return size ? `${size.width} × ${size.height}` : ''
 }
 
 const infos = new Map<string, Promise<string>>()
@@ -443,7 +481,7 @@ async function pdfCount($: EngineInterface, path: string, mtime: number) {
   let pages = pdfPages.get(id)
   if (pages === undefined) {
     // process.run rejects when the program cannot start: poppler is not installed.
-    const info = await $.process.run(['pdfinfo', path]).catch(() => { throw new Error('poppler is missing: brew install poppler') })
+    const info = await $.process.run(['pdfinfo', path]).catch(async () => { throw new Error(`poppler is missing: ${(await isMac($)) ? 'brew install poppler' : 'install poppler-utils'}`) })
     if (info.exitCode !== 0) throw new Error(info.stderr.trim() || 'pdfinfo could not read the PDF')
     pages = Number(/Pages:\s+(\d+)/.exec(info.stdout)?.[1] ?? 1)
     pdfPages.set(id, pages)
@@ -504,10 +542,25 @@ export const PICTURE_COPY = `function run(argv) {
   if (!pb.setDataForType(data, 'public.png')) throw new Error('clipboard refused');
 }`
 async function copyPicture($: EngineInterface, path: string) {
-  const done = await $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_COPY, path]).catch(() => undefined)
-  if (done?.exitCode !== 0) return $.ui.toast('Could not copy the picture')
+  const done = (await isMac($)) ? (await $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_COPY, path]).catch(() => undefined))?.exitCode === 0 : await copyOnLinux($, path)
+  if (!done) return $.ui.toast((await isMac($)) ? 'Could not copy the picture' : 'Could not copy the picture: it needs wl-clipboard or xclip')
   await $.ui.toast('Picture copied')
   await tick($, 'picture')
+}
+// wl-copy on Wayland, else xclip. Both stay behind to hand the picture out, so nothing may wait for their output to end.
+async function copyOnLinux($: EngineInterface, path: string) {
+  const png = `${await temp($)}/copy-${Date.now()}.png`
+  try {
+    const size = await pixels($, path)
+    if (!size) return false
+    await scaled($, path, Math.max(size.width, size.height), png)
+    const done = await $.process.run(['sh', '-c', 'if [ -n "$WAYLAND_DISPLAY" ]; then wl-copy --type image/png < "$1"; else xclip -selection clipboard -t image/png -i "$1"; fi >/dev/null 2>&1', 'sh', png])
+    return done.exitCode === 0
+  } catch {
+    return false
+  } finally {
+    await $.process.run(['rm', '-f', png])
+  }
 }
 // Says on the button itself, for 2 seconds, that what it copies is on the clipboard.
 async function tick($: EngineInterface, id: string) {
@@ -600,18 +653,22 @@ async function forget($: EngineInterface, files: string[]) {
 
 const pattern = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
-// Stops what afplay is playing, then plays `path` unless it was the one playing (the same button stops it).
+// The program that plays audio without a window: afplay ships with macOS, ffplay comes with ffmpeg.
+const player = async ($: EngineInterface) => ((await isMac($)) ? ['afplay'] : ['ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet'])
+// Stops what is playing, then plays `path` unless it was the one playing (the same button stops it).
 async function toggleAudio($: EngineInterface, path: string) {
   const now = await read($, playing)
-  if (now) await $.process.run(['pkill', '-f', `^afplay ${pattern(now)}$`])
+  const play = await player($)
+  if (now) await $.process.run(['pkill', '-f', `^${play.join(' ')} ${pattern(now)}$`])
   await update($, playing, () => (now === path ? '' : path))
   if (now === path) return
   // shortcut: process.run stops at its 10-minute cap, so longer audio ends there; a detached player is the upgrade.
-  void $.process.run(['afplay', path], { timeoutMs: 600_000 }).catch(() => undefined).then(() => update($, playing, v => (v === path ? '' : v)))
+  void $.process.run([...play, path], { timeoutMs: 600_000 }).catch(() => undefined).then(() => update($, playing, v => (v === path ? '' : v)))
 }
 
-// A Nerd Font glyph on macOS: Ghostty, kitty and WezTerm carry it. The fonts Windows ships do not, but they have ⧉.
-const copyIcon = async ($: EngineInterface) => ((await isMac($)) ? '\u{F018F}' : '⧉')
+// A Nerd Font glyph on macOS: Ghostty, kitty and WezTerm carry it. The fonts Windows ships do not, but they have ⧉;
+// those of a plain Ubuntu have neither, but ❐.
+const copyIcon = async ($: EngineInterface) => ({ macos: '\u{F018F}', linux: '❐' } as Record<string, string>)[await platform($)] ?? '⧉'
 
 // Opens a file in the preview pane: a new tab, or the one that holds it already.
 async function openPreview($: EngineInterface, path: string) {
@@ -838,7 +895,7 @@ export function wrapped(widths: number[], columns: number) {
 
 // A reply with pictures, audio or links to local files; undefined leaves it to Claude Code.
 async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>) {
-  const hasPictures = await isMac($)
+  const hasPictures = await hasDrawing($)
   const parts = blocks(e.props.text, C === PALETTES.theme).map(p =>
     p.kind === 'image' && !hasPictures ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
   if (parts.every(p => p.kind === 'markdown' && !hasLocal(p.text))) return undefined
@@ -992,7 +1049,7 @@ export const register: Register = (on, options) => {
     on('prompt.compose', async ($, e, next) => {
       const { sections } = await next(e)
       if (!e.surfaces.includes('terminal')) return { sections }
-      return { sections: [...sections, { id: 'pretty-chat:showing-files', text: showing(await isMac($)), scope: 'session' as const }] }
+      return { sections: [...sections, { id: 'pretty-chat:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
     })
   }
   on('prompt.edit', async ($, e, next) => {
@@ -1062,10 +1119,11 @@ export const register: Register = (on, options) => {
 
   on('session.start', async ($, e, next) => {
     home = await findHome($).catch(() => '')
+    await findFfmpeg($).catch(() => undefined)
     await learnTerminal($).catch(() => undefined)
     void serve($)
     void measureSession($).catch(() => undefined)
-    if (await isMac($)) void sweep($).catch(() => undefined)
+    if (await hasDrawing($)) void sweep($).catch(() => undefined)
     await $.command.register({ name: 'preview', description: 'Open a file (md, pdf, picture, video, audio) in the preview pane: /preview <path>' }).catch(() => undefined)
     // Watch the active tab: a save redraws the preview.
     $.clock.every(1000, async () => {
@@ -1154,7 +1212,7 @@ export const register: Register = (on, options) => {
     const short = (f: string) => (name(f).length > 18 ? `${name(f).slice(0, 8)}…${name(f).slice(-8)}` : name(f))
     const ext = (name(path).split('.').pop() ?? '').toUpperCase()
     const isMd = MARKDOWN.test(path)
-    const canShow = (await isMac($)) && (PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path))
+    const canShow = (await hasDrawing($)) && (PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path))
     const isPdf = canShow && PDF.test(path)
     const isAudio = canShow && AUDIO.test(path)
     const isPlaying = isAudio && (await read($, playing)) === path
@@ -1204,7 +1262,7 @@ export const register: Register = (on, options) => {
     const pdf = isPdf && !isDragged ? await ask($, { kind: 'pdf', path, page: await read($, pdfPageAt), mtime, box }).catch((err: Error) => { why = err.message.split('\n')[0] ?? ''; return undefined }) : undefined
     const picture = isDragged && isDirect ? held!.picture : isPdf ? pdf?.picture : canShow && !isDragged ? await ask($, { kind: 'png', path, budget: WHOLE, box }).catch(() => undefined) : undefined
     const cells = picture && inCells(picture, room, cell)
-    const size = isDragged ? held!.size : isPdf ? (pdf ? `page ${pdf.page} / ${pdf.pages}` : '') : canShow ? await once(infos, $, `${path}@${mtime}`, () => sizeOf($, path)).catch(() => { infos.delete(`${path}@${mtime}`); return '' }) : ''
+    const size = isDragged ? held!.size : isPdf ? (pdf ? `page ${pdf.page} / ${pdf.pages}` : '') : canShow ? await once(infos, $, `${path}@${mtime}`, () => ask($, { kind: 'size', path })).catch(() => { infos.delete(`${path}@${mtime}`); return '' }) : ''
     if (picture) held = { path, size, picture }
     // shortcut: a long md shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
     // Reading is bounded too: $.fs.read refuses a whole file over 4 MiB.
@@ -1254,7 +1312,7 @@ export const register: Register = (on, options) => {
     if (!(e.key === 'C' || (e.key === 'c' && e.shift)) || e.ctrl || e.meta) return next(e)
     const p = await read($, preview)
     const path = p.tabs[p.active]
-    if (!path || !PICTURE.test(path) || !(await isMac($))) return next(e)
+    if (!path || !PICTURE.test(path) || !(await hasDrawing($))) return next(e)
     void copyPicture($, path)
     return {}
   })
@@ -1263,7 +1321,7 @@ export const register: Register = (on, options) => {
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'space' }, async ($, e, next) => {
     const p = await read($, preview)
     const path = p.tabs[p.active]
-    if (!path || !AUDIO.test(path) || !(await isMac($))) return next(e)
+    if (!path || !AUDIO.test(path) || !(await hasDrawing($))) return next(e)
     void toggleAudio($, path)
     return {}
   })

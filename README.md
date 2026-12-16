@@ -5,7 +5,7 @@
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-89b4fa?style=flat-square" alt="MIT license"></a>
   <img src="https://img.shields.io/badge/Claude%20Code-2.1.348-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.348">
-  <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Windows%20%C2%B7%20WSL-89b4fa?style=flat-square" alt="macOS, Windows and WSL">
+  <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20%C2%B7%20WSL-89b4fa?style=flat-square" alt="macOS, Linux, Windows and WSL">
 </p>
 
 <p align="center">
@@ -44,6 +44,16 @@ brew install ffmpeg    # video and audio
 ```
 
 Skip them if you don't need those files; everything else works without them.
+
+On Linux, pictures need ffmpeg too. On Ubuntu and Debian:
+
+```bash
+sudo apt install ffmpeg          # pictures, video and audio
+sudo apt install poppler-utils   # PDF
+sudo apt install wl-clipboard    # Shift+C on Wayland; xclip on X11
+```
+
+Without ffmpeg, pictures and those files stay links.
 
 ## What you get
 
@@ -112,8 +122,8 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `Esc` | Close the preview |
 | `c` | Copy the path |
 | `p` | Show or hide the path |
-| `Shift+C` | Copy the picture itself (macOS) |
-| `space` | Play or stop audio (macOS) |
+| `Shift+C` | Copy the picture itself (macOS, Linux) |
+| `space` | Play or stop audio (macOS, Linux) |
 | `o` | Open the file in its own app |
 | `[` `]` | Previous and next PDF page |
 | `1` to `9` | Switch tabs |
@@ -122,14 +132,14 @@ If the prompt has text in it, click the preview once before using a key other th
 
 ## Where it works
 
-| | macOS | Windows, WSL |
-|---|---|---|
-| Framed code blocks, copy | yes | yes |
-| Local links, Markdown preview | yes | yes |
-| Pictures, PDF pages, video, audio | yes | a link; `o` opens the file in its own app |
-| Thumbnails of pasted pictures | yes | no |
+| | macOS | Linux | Windows, WSL |
+|---|---|---|---|
+| Framed code blocks, copy | yes | yes | yes |
+| Local links, Markdown preview | yes | yes | yes |
+| Pictures, PDF pages, video, audio | yes | yes, with ffmpeg | a link; `o` opens the file in its own app |
+| Thumbnails of pasted pictures | yes | no | no |
 
-Claude Code draws no pictures in Windows Terminal, so the features that need them are off there. Native Linux gets the same set as Windows but is not tested.
+Claude Code draws no pictures in Windows Terminal, so the features that need them are off there. Linux is tested on Ubuntu 26.04 under X11.
 
 <details>
 <summary><strong>How it looks in Windows Terminal</strong></summary>
@@ -138,13 +148,14 @@ Claude Code draws no pictures in Windows Terminal, so the features that need the
 
 </details>
 
-On macOS, pictures need a terminal that can draw them:
+Pictures need a terminal that can draw them:
 
-| Terminal on macOS | Pictures |
+| Terminal | Pictures |
 |---|---|
 | Ghostty | yes, and they stay in view while you scroll |
-| tmux inside Ghostty | yes, once you stop scrolling ([two settings](#troubleshooting)) |
-| kitty, iTerm2 3.5 or later | should work; not tested |
+| kitty | yes; tested on Linux |
+| tmux inside Ghostty or kitty | yes, once you stop scrolling ([two settings](#troubleshooting)) |
+| iTerm2 3.5 or later | should work; not tested |
 | Others, such as Terminal.app | no; you see the picture's name |
 
 **Known limit:** in a session where almost every reply holds a picture, a fast scroll can jump now and then.
@@ -162,18 +173,19 @@ Run `/config` and set pretty-chat's **Palette**:
 
 - **Nothing is sent over the network.**
 - **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. You can read it in [`register.tsx`](hooks/register.tsx) (`showing`) and turn it off in `/config`.
-- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, pretty-chat reads that file to draw it, without a click. On macOS it also reads the size of every such file when you resume a session.
+- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, pretty-chat reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
-- **Temporary pictures:** resized copies and pasted pictures are kept in `pretty-chat` inside your own macOS temp folder, which other accounts can't open. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left.
+- **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and `~/.cache/pretty-chat` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left.
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder.
+- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` plays audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. The same small programs as on macOS handle the temp folder.
 - **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`.
 
 ## Troubleshooting
 
 - **Pictures show as text inside tmux:** add `set -g allow-passthrough on` and `set -g focus-events on` to `~/.tmux.conf`, then restart tmux.
 - **A picture stays empty or shows only its name:** the file may have moved, or your terminal can't draw pictures. Run `/preview <path>`, then press `o` to open it in its own app.
-- **"poppler is missing":** run `brew install poppler`.
+- **"poppler is missing":** run `brew install poppler`, or `sudo apt install poppler-utils` on Linux.
 - **The copy icon is an empty box:** your terminal font has no icons. Ghostty and kitty include them; elsewhere, use a [Nerd Font](https://www.nerdfonts.com).
 - **A thumbnail shows the wrong picture:** Claude Code doesn't tell plugins which file was pasted, so pretty-chat looks it up. Pasting from a menu with the mouse can fool it. Claude still gets the right picture.
 - **A long Markdown file is cut:** the preview stops at 90,000 characters. Press `o` to open the whole file.
