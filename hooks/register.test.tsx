@@ -210,6 +210,12 @@ test('a video filmed upright gets an upright place', async ($, on) => {
   on('process.run', () => ({ value: { exitCode: 0, stdout: 'width=1920\nheight=1080\nrotation=-90', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
   on('fs.read', () => ({ value: { base64: '' } }) as never)
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: '![Clip](/a/clip.mov)' }] }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  // The pictures of a session are measured beside its start, which a test has no engine to finish: give that a moment.
+  await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
   const ui = await $.ui.mount({
     plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'v1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![Clip](/a/clip.mov)', isFirstOfReply: true },
