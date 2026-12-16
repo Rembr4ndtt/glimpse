@@ -1,10 +1,10 @@
 name: Look
 
 # Points the maintainer at the parts of a pull request that deserve a slow read. It is no judgement.
-# pull_request_target runs this file and the script from main, so a pull request can't switch them off.
-# That is safe only as long as the pull request's own code is never checked out or run here.
+# The script comes from main, so a pull request can't change what it looks for. A pull request can still
+# remove this file: when this check is missing, read the changes under .github first.
 on:
-  pull_request_target:
+  pull_request:
     types: [opened, synchronize, reopened]
 
 permissions:
