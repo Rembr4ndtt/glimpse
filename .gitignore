@@ -3,6 +3,9 @@
 
 # Personal settings and local files
 .claude/
+CLAUDE.local.md
+.env*
+!.env.example
 node_modules/
 *.log
 .DS_Store
