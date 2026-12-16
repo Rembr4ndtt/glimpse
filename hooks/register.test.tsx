@@ -31,6 +31,16 @@ test('an image line is drawn inline and local links become file links', async ()
   expect(linkable((out[1] as { text: string }).text)).toBe('[Front](file:///Users/a/front.webp) · [Web](https://x.dev)')
 })
 
+test('an image line right under or above text is still drawn', () => {
+  for (const isPlain of [true, false]) {
+    const out = blocks('**In the pane**\n![Chart](/a/b.png)\n![Menu](/a/c.png)\nBoth from today.', isPlain)
+    expect(out.map(b => b.kind === 'image' ? b.path : 'text')).toEqual(['text', '/a/b.png', '/a/c.png', 'text'])
+  }
+  // Shown as written: inside a sentence, a list, a quote, a fence of any kind or an indented block.
+  for (const text of ['See ![Chart](/a/b.png) here', '- one\n    ![Chart](/a/b.png)', '> ![Chart](/a/b.png)', '```\n![Chart](/a/b.png)\n```', '~~~\n![Chart](/a/b.png)\n~~~', '- a\n  ```\n  ![Chart](/a/b.png)\n  ```', 'a\n![Web](https://x.dev/b.png)'])
+    expect(blocks(text, true).some(b => b.kind === 'image')).toBe(false)
+})
+
 test('an md tab is drawn as Markdown in the preview pane', async ($, on) => {
   on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
     ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/notes.md'], active: 0, showPath: false } }, version: 1 } }
