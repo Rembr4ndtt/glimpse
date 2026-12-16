@@ -94,6 +94,20 @@ const CODE = /(`+)[^`][\s\S]*?\1(?!`)/g
 const hasLocal = (text: string) => LOCAL.test(text.replace(CODE, ''))
 const LOCAL_TARGET = /(`+)[^`][\s\S]*?\1(?!`)|\]\((\/[^)\s]+|~\/[^)\s]+|[A-Za-z]:[\\/][^)\s]+)\)/g
 
+// A picture needs no blank line around it: a line that holds only one stands apart, unless it is inside a fence.
+function picturesApart(chunk: string) {
+  if (/^\s*(```|~~~)/m.test(chunk)) return [chunk]
+  const out: string[] = []
+  let wasPicture = true
+  for (const line of chunk.split('\n')) {
+    const isPicture = IMAGE_LINE.test(line.trimEnd())
+    if (isPicture || wasPicture) out.push(line)
+    else out[out.length - 1] += `\n${line}`
+    wasPicture = isPicture
+  }
+  return out
+}
+
 // Splits a reply into blocks: paragraphs, flat lists and image lines we draw, everything else Markdown draws.
 // `isPlain` (the theme palette) leaves all text to Markdown, Claude Code's own drawing: only pictures and fences are split off.
 export function blocks(text: string, isPlain = false): Block[] {
@@ -102,7 +116,7 @@ export function blocks(text: string, isPlain = false): Block[] {
   // Keep fenced code whole, even with blank lines inside.
   for (const part of text.split(/(^```[\s\S]*?^```[^\n]*$)/m)) {
     if (part.startsWith('```')) chunks.push(part)
-    else chunks.push(...part.split(/\n\s*\n/))
+    else chunks.push(...part.split(/\n\s*\n/).flatMap(picturesApart))
   }
   for (const chunk of chunks.map(c => c.replace(/^\n+|\n+$/g, '')).filter(Boolean)) {
     const lines = chunk.split('\n')
