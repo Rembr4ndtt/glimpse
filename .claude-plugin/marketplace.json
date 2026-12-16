@@ -7,7 +7,11 @@
   "plugins": [
     {
       "name": "pretty-chat",
-      "source": "./",
+      "source": {
+        "source": "url",
+        "url": "https://github.com/Rembr4ndtt/pretty-chat.git",
+        "ref": "release"
+      },
       "description": "Framed code, inline pictures, thumbnails and a side preview for Markdown and PDF"
     }
   ]
