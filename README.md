@@ -176,9 +176,9 @@ Run `/config` and set pretty-chat's **Palette**:
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, pretty-chat reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
-- **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, a later start removes what it left (on Linux after a day).
+- **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder.
-- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `id`, `ln`, `mktemp` and the same small programs as on macOS handle the temp folder.
+- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs.
 - **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`.
 
 ## Troubleshooting

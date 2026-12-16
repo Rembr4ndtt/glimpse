@@ -210,7 +210,7 @@ test('on Linux temp files go to a new folder only this account can open, whateve
   on('clock.sleep', () => new Promise(() => {}) as never)
   on('process.run', (_, e) => {
     ran.push([...e.argv])
-    const said: Record<string, string> = { sh: '42', id: '1000', printenv: 'project/cache', mktemp: '/tmp/pretty-chat-42-x7Kq', ffprobe: 'width=1600\nheight=900' }
+    const said: Record<string, string> = { printenv: 'project/cache', mktemp: '/tmp/pretty-chat-x7Kq', ffprobe: 'width=1600\nheight=900' }
     return { value: { exitCode: 0, stdout: said[e.argv[0]!] ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
@@ -221,10 +221,10 @@ test('on Linux temp files go to a new folder only this account can open, whateve
   } as never)
   // It never looks at another session's folder: in a container that shares /tmp, nothing says whether that one is still used.
   expect(ran.filter(c => c[0] === 'find' || c[0] === 'ps')).toEqual([])
-  expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/pretty-chat-42-XXXXXXXX'])
+  expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/pretty-chat-XXXXXXXXXX'])
   const written = ran.filter(c => c[0] === 'ffmpeg').map(c => c[c.length - 1]!)
   expect(written.length > 0).toBe(true)
-  expect(written.filter(f => !f.startsWith('/tmp/pretty-chat-42-x7Kq/'))).toEqual([])
+  expect(written.filter(f => !f.startsWith('/tmp/pretty-chat-x7Kq/'))).toEqual([])
   await ui.unmount()
 })
 
