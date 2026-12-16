@@ -161,10 +161,12 @@ async function hasDrawing($: EngineInterface) {
   const on = await platform($)
   return on === 'linux' ? read($, hasFfmpeg) : on === 'macos'
 }
+let isSearched = false
 async function findFfmpeg($: EngineInterface) {
-  if ((await platform($)) !== 'linux') return
+  if (isSearched || (await platform($)) !== 'linux') return
   const found = await Promise.all(['ffmpeg', 'ffprobe'].map(tool => $.process.run([tool, '-version']).then(r => r.exitCode === 0, () => false)))
   await update($, hasFfmpeg, () => found.every(Boolean))
+  isSearched = true
 }
 
 const findHome = async ($: EngineInterface) =>
@@ -183,13 +185,14 @@ async function openFile($: EngineInterface, path: string) {
   if (done?.exitCode !== 0) await $.ui.toast(`Could not open ${path}`)
 }
 
-// Temp files live in the person's own temp folder (macOS keeps it 0700; on Linux the cache folder), never in the shared /tmp, in a folder named for
-// this Claude Code process: loading the plugin anew, which a resume does, finds the same one.
+// Temp files live in the person's own temp folder (0700 on macOS; on Linux the
+// runtime folder of this login, which no other machine shares, else the cache folder), never in the shared /tmp, in a
+// folder named for this Claude Code process: loading the plugin anew, which a resume does, finds the same one.
 const tempRoot = async ($: EngineInterface) => {
   const env = async (name: string) => (await $.process.run(['printenv', name])).stdout.trim()
   const base = (await isMac($))
     ? (await env('TMPDIR')) || (await $.process.run(['getconf', 'DARWIN_USER_TEMP_DIR'])).stdout.trim()
-    : (await env('XDG_CACHE_HOME')) || `${await env('HOME')}/.cache`
+    : (await env('XDG_RUNTIME_DIR')) || (await env('XDG_CACHE_HOME')) || ((await env('HOME')) && `${await env('HOME')}/.cache`)
   if (!base) throw new Error('no temp folder of your own')
   return `${base.replace(/\/$/, '')}/pretty-chat`
 }
@@ -290,13 +293,16 @@ async function measure($: EngineInterface, files: string[]) {
     shapes.set(f, { width: 1200, height: 160 })
   }
   for (const f of fresh.filter(f => VIDEO.test(f))) {
-    const probe = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-show_entries', 'stream=width,height', '-of', 'csv=p=0', f]).catch(() => undefined)
-    const [width, height] = (probe?.stdout ?? '').split(/[,\s]+/).map(Number)
-    shapes.set(f, width && height ? { width, height } : undefined)
+    shapes.set(f, await probed($, f).catch(() => undefined))
   }
 }
 async function sizes($: EngineInterface, files: string[]): Promise<(Shape | undefined)[]> {
-  if (!(await isMac($))) return Promise.all(files.map(f => pixels($, f)))
+  if (!(await isMac($))) {
+    // ffprobe reads one file a run: eight at a time, and one that fails leaves the others alone.
+    const found: (Shape | undefined)[] = []
+    for (let i = 0; i < files.length; i += 8) found.push(...(await Promise.all(files.slice(i, i + 8).map(f => pixels($, f).catch(() => undefined)))))
+    return found
+  }
   const { stdout } = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', ...files])
   return [...stdout.matchAll(/^\/.*\n +pixelWidth: (\S+)\n +pixelHeight: (\S+)/gm)].map(m => (Number(m[1]) && Number(m[2]) ? { width: Number(m[1]), height: Number(m[2]) } : undefined))
 }
@@ -307,15 +313,25 @@ async function pixels($: EngineInterface, file: string): Promise<Shape | undefin
     const width = Number(/pixelWidth: (\d+)/.exec(stdout)?.[1]), height = Number(/pixelHeight: (\d+)/.exec(stdout)?.[1])
     return width && height ? { width, height } : undefined
   }
+  return byName($, file, name => probed($, name))
+}
+async function probed($: EngineInterface, file: string): Promise<Shape | undefined> {
   const { stdout } = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:stream_side_data=rotation:frame_side_data=rotation', '-read_intervals', '%+#1', '-show_frames', '-of', 'default=nw=1', file])
   const width = Number(/width=(\d+)/.exec(stdout)?.[1]), height = Number(/height=(\d+)/.exec(stdout)?.[1])
   if (!width || !height) return undefined
   return Math.abs(Number(/rotation=(-?\d+)/.exec(stdout)?.[1] ?? 0)) % 180 === 90 ? { width: height, height: width } : { width, height }
 }
+// ffmpeg reads shot%03d.png as a row of files, shot000.png and on. Such a picture is read through a link with a plain name.
+async function byName<T>($: EngineInterface, file: string, use: (name: string) => Promise<T>): Promise<T> {
+  if (!file.includes('%')) return use(file)
+  const link = `${await temp($)}/link-${Date.now()}-${Math.random().toString(36).slice(2)}${/\.\w+$/.exec(file)?.[0] ?? ''}`
+  await $.process.run(['ln', '-s', file, link])
+  return use(link).finally(() => $.process.run(['rm', '-f', link]))
+}
 // `source` as a PNG at `to`, its long side `long` pixels.
 async function scaled($: EngineInterface, source: string, long: number, to: string) {
-  const made = await $.process.run((await isMac($)) ? ['sips', '-s', 'format', 'png', '-Z', String(long), source, '--out', to]
-    : ['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', source, '-frames:v', '1', '-vf', `scale=${long}:${long}:force_original_aspect_ratio=decrease:flags=lanczos`, to])
+  const made = (await isMac($)) ? await $.process.run(['sips', '-s', 'format', 'png', '-Z', String(long), source, '--out', to])
+    : await byName($, source, name => $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', name, '-frames:v', '1', '-vf', `scale=${long}:${long}:force_original_aspect_ratio=decrease:flags=lanczos`, to]))
   if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'could not read the image')
 }
 // A PNG says its size in its first 24 bytes: quick enough for a reply drawn before it was measured.
@@ -396,7 +412,8 @@ function toPng($: EngineInterface, path: string, budget: number, box: Shape, cac
 const KEEP = 24
 const KEEP_FILES = 100
 const keyOf = (path: string, budget: number, box: Shape) => `${path}@${stamps.get(path) ?? 0}@${budget}@${box.width}x${box.height}`
-export const hasNoAlpha = (format: string) => /^(rgb|gray|bgr|pal8)\w*$/.test(format)
+// ffmpeg's name for a picture's pixels has an a for alpha (rgba, ya8, gbrap); a palette (pal8) may hold see-through colors.
+export const hasNoAlpha = (format: string) => !!format && format !== 'pal8' && !format.replace('gray', '').includes('a')
 // 256 colors hold no half-transparent edges or shadows. Most screenshots have an alpha channel that is opaque throughout.
 async function isOpaque($: EngineInterface, png: string) {
   if (await isMac($) ? /hasAlpha: no/.test((await $.process.run(['sips', '-g', 'hasAlpha', png])).stdout)
@@ -463,9 +480,9 @@ async function sizeOf($: EngineInterface, path: string) {
     return `${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}`
   }
   if (VIDEO.test(path)) {
-    const probe = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:format=duration', '-of', 'default=nw=1', path])
-    const w = /width=(\d+)/.exec(probe.stdout)?.[1], h = /height=(\d+)/.exec(probe.stdout)?.[1], d = Number(/duration=([\d.]+)/.exec(probe.stdout)?.[1] ?? 0)
-    return w && h ? `${w} × ${h} · ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}` : ''
+    const probe = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-show_entries', 'format=duration', '-of', 'default=nw=1', path])
+    const size = await probed($, path), d = Number(/duration=([\d.]+)/.exec(probe.stdout)?.[1] ?? 0)
+    return size ? `${size.width} × ${size.height} · ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}` : ''
   }
   const size = await pixels($, path)
   return size ? `${size.width} × ${size.height}` : ''
@@ -542,22 +559,19 @@ export const PICTURE_COPY = `function run(argv) {
   if (!pb.setDataForType(data, 'public.png')) throw new Error('clipboard refused');
 }`
 async function copyPicture($: EngineInterface, path: string) {
-  const done = (await isMac($)) ? (await $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_COPY, path]).catch(() => undefined))?.exitCode === 0 : await copyOnLinux($, path)
-  if (!done) return $.ui.toast((await isMac($)) ? 'Could not copy the picture' : 'Could not copy the picture: it needs wl-clipboard or xclip')
+  const done = await ((await isMac($)) ? $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_COPY, path]) : copyOnLinux($, path)).catch(() => undefined)
+  if (done?.exitCode !== 0) return $.ui.toast(`Could not copy the picture${done?.exitCode === 127 ? ': it needs wl-clipboard or xclip' : ''}`)
   await $.ui.toast('Picture copied')
   await tick($, 'picture')
 }
-// wl-copy on Wayland, else xclip. Both stay behind to hand the picture out, so nothing may wait for their output to end.
+// wl-copy on Wayland, else xclip; 127 says neither is there. Both stay behind to hand the picture out, so nothing may wait for their output to end.
 async function copyOnLinux($: EngineInterface, path: string) {
   const png = `${await temp($)}/copy-${Date.now()}.png`
   try {
     const size = await pixels($, path)
-    if (!size) return false
+    if (!size) return undefined
     await scaled($, path, Math.max(size.width, size.height), png)
-    const done = await $.process.run(['sh', '-c', 'if [ -n "$WAYLAND_DISPLAY" ]; then wl-copy --type image/png < "$1"; else xclip -selection clipboard -t image/png -i "$1"; fi >/dev/null 2>&1', 'sh', png])
-    return done.exitCode === 0
-  } catch {
-    return false
+    return await $.process.run(['sh', '-c', 'if [ -n "$WAYLAND_DISPLAY" ] && command -v wl-copy; then wl-copy --type image/png < "$1"; else xclip -selection clipboard -t image/png -i "$1"; fi >/dev/null 2>&1', 'sh', png])
   } finally {
     await $.process.run(['rm', '-f', png])
   }
@@ -654,7 +668,7 @@ async function forget($: EngineInterface, files: string[]) {
 const pattern = (s: string) => s.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
 
 // The program that plays audio without a window: afplay ships with macOS, ffplay comes with ffmpeg.
-const player = async ($: EngineInterface) => ((await isMac($)) ? ['afplay'] : ['ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet'])
+const player = async ($: EngineInterface) => ((await isMac($)) ? ['afplay'] : ['ffplay', '-nodisp', '-autoexit', '-loglevel', 'quiet', '-protocol_whitelist', 'file'])
 // Stops what is playing, then plays `path` unless it was the one playing (the same button stops it).
 async function toggleAudio($: EngineInterface, path: string) {
   const now = await read($, playing)
@@ -663,7 +677,9 @@ async function toggleAudio($: EngineInterface, path: string) {
   await update($, playing, () => (now === path ? '' : path))
   if (now === path) return
   // shortcut: process.run stops at its 10-minute cap, so longer audio ends there; a detached player is the upgrade.
-  void $.process.run([...play, path], { timeoutMs: 600_000 }).catch(() => undefined).then(() => update($, playing, v => (v === path ? '' : v)))
+  // Some builds of ffmpeg come without ffplay.
+  const began = Date.now()
+  void $.process.run([...play, path], { timeoutMs: 600_000 }).catch(() => (Date.now() - began < 5000 ? $.ui.toast(`Could not play it: ${play[0]} is missing`) : undefined)).then(() => update($, playing, v => (v === path ? '' : v)))
 }
 
 // A Nerd Font glyph on macOS: Ghostty, kitty and WezTerm carry it. The fonts Windows ships do not, but they have ⧉;
@@ -962,9 +978,9 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     const picture = pictures[i]
     if (!picture) return <Text dimColor>{p.alt || p.path} ({p.path})</Text>
     if (AUDIO.test(p.path)) {
-      // An audio card: play/pause through the Mac's speakers, the name and length, and its waveform.
+      // An audio card: play/pause, the name and length, and its waveform.
       const isPlaying = nowPlaying === p.path
-      const where = p.path.replace(/^\/Users\/[^/]+/, '~')
+      const where = home && p.path.startsWith(`${home}/`) ? `~${p.path.slice(home.length)}` : p.path
       // Wide enough for the whole path on one line (one space in, as the button's label), within the reply.
       const card = Math.min(width, Math.max(60, where.length + 5))
       return (
@@ -991,7 +1007,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       </Box>
     )
     if (!VIDEO.test(p.path)) return thumb
-    // A video is a still frame here; its button plays it in the Mac's own player.
+    // A video is a still frame here; its button plays it in the system's own player.
     return (
       <Box flexDirection="column">
         {thumb}
@@ -1049,6 +1065,8 @@ export const register: Register = (on, options) => {
     on('prompt.compose', async ($, e, next) => {
       const { sections } = await next(e)
       if (!e.surfaces.includes('terminal')) return { sections }
+      // The note stays as it is for the whole session, so it waits for the answer.
+      await findFfmpeg($).catch(() => undefined)
       return { sections: [...sections, { id: 'pretty-chat:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
     })
   }
