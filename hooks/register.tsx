@@ -396,11 +396,11 @@ function toPng($: EngineInterface, path: string, budget: number, box: Shape, cac
 const KEEP = 24
 const KEEP_FILES = 100
 const keyOf = (path: string, budget: number, box: Shape) => `${path}@${stamps.get(path) ?? 0}@${budget}@${box.width}x${box.height}`
+export const hasNoAlpha = (format: string) => /^(rgb|gray|bgr|pal8)\w*$/.test(format)
 // 256 colors hold no half-transparent edges or shadows. Most screenshots have an alpha channel that is opaque throughout.
 async function isOpaque($: EngineInterface, png: string) {
-  const has = (await isMac($)) ? (await $.process.run(['sips', '-g', 'hasAlpha', png])).stdout
-    : (await $.process.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=pix_fmt', '-of', 'default=nw=1:nk=1', png])).stdout
-  if (/hasAlpha: no|^(rgb|gray|bgr|pal8)\w*$/m.test(has.trim())) return true
+  if (await isMac($) ? /hasAlpha: no/.test((await $.process.run(['sips', '-g', 'hasAlpha', png])).stdout)
+    : hasNoAlpha((await $.process.run(['ffprobe', '-v', 'error', '-show_entries', 'stream=pix_fmt', '-of', 'default=nw=1:nk=1', png])).stdout.trim())) return true
   const alpha = await $.process.run(['ffmpeg', '-loglevel', 'error', '-i', png, '-vf', 'alphaextract,signalstats,metadata=print:key=lavfi.signalstats.YMIN:file=-', '-f', 'null', '-']).catch(() => undefined)
   return /YMIN=255\b/.test(alpha?.stdout ?? '')
 }
