@@ -1,0 +1,59 @@
+name: Test
+
+on:
+  pull_request:
+  push:
+    branches: [main]
+
+# Runs a contributor's code, so it can read this repository and nothing else. Never add a secret here.
+permissions:
+  contents: read
+
+concurrency:
+  group: test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: ${{ matrix.name }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { name: Linux, os: ubuntu-latest }
+          - { name: macOS, os: macos-latest }
+          - { name: Windows, os: windows-latest }
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 10
+    defaults:
+      run:
+        shell: bash
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      # The latest version, as it is the one pretty-chat supports
+      - name: Install Claude Code
+        run: |
+          npm install --global --no-fund --no-audit @anthropic-ai/claude-code@latest
+          claude --version
+
+      - name: Validate
+        run: claude plugin validate .
+
+      - name: Test
+        run: claude plugin test
+
+      # Claude Code writes the types when it opens with the plugin loaded. That needs a terminal, not a login.
+      - name: Check types
+        if: runner.os == 'Linux'
+        run: |
+          jq -n --arg dir "$PWD" '{hasCompletedOnboarding: true, projects: {($dir): {hasTrustDialogAccepted: true}}}' > ~/.claude.json
+          TERM=xterm-256color timeout 30 script -qec 'claude --plugin-dir .' /dev/null > /dev/null < <(sleep 30) &
+          for _ in $(seq 30); do
+            [ -s .claude-plugin/types/claude-code-mcp/index.d.ts ] && break
+            sleep 1
+          done
+          ls .claude-plugin/types/*/index.d.ts
+          npx --yes --package typescript@7.0.2 tsc --project .
