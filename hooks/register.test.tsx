@@ -219,6 +219,8 @@ test('on Linux temp files go to a new folder only this account can open, whateve
     plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
     props: { text: '![Shot](/a/b.jpg)', isFirstOfReply: true },
   } as never)
+  // It never looks at another session's folder: in a container that shares /tmp, nothing says whether that one is still used.
+  expect(ran.filter(c => c[0] === 'find' || c[0] === 'ps')).toEqual([])
   expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/pretty-chat-42-XXXXXXXX'])
   const written = ran.filter(c => c[0] === 'ffmpeg').map(c => c[c.length - 1]!)
   expect(written.length > 0).toBe(true)
