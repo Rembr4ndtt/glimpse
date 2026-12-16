@@ -203,6 +203,29 @@ test('on Linux a % in a file name reaches ffmpeg as no pattern for other files',
   await ui.unmount()
 })
 
+test('on Linux temp files go to a new folder only this account can open, whatever the environment says', async ($, on) => {
+  const ran: string[][] = []
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const said: Record<string, string> = { sh: '42', id: '1000', printenv: 'project/cache', mktemp: '/tmp/pretty-chat-42-x7Kq', ffprobe: 'width=1600\nheight=900' }
+    return { value: { exitCode: 0, stdout: said[e.argv[0]!] ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: '![Shot](/a/b.jpg)', isFirstOfReply: true },
+  } as never)
+  expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/pretty-chat-42-XXXXXXXX'])
+  const written = ran.filter(c => c[0] === 'ffmpeg').map(c => c[c.length - 1]!)
+  expect(written.length > 0).toBe(true)
+  expect(written.filter(f => !f.startsWith('/tmp/pretty-chat-42-x7Kq/'))).toEqual([])
+  await ui.unmount()
+})
+
 test('a video filmed upright gets an upright place', async ($, on) => {
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('state.get', () => ({ value: { value: undefined, version: 0 } }))
