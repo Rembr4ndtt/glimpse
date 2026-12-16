@@ -192,6 +192,10 @@ claude plugin uninstall pretty-chat
 claude plugin marketplace remove pretty-chat
 ```
 
+## Credits
+
+Ideas and direction by [Rembr4ndtt](https://github.com/Rembr4ndtt). Code by [Claude](https://claude.com/claude-code), in Claude Code.
+
 ## License
 
 [MIT](LICENSE)
