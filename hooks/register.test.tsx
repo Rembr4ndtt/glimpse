@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, showing, toPath, wrapped } from './register'
+import { blocks, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, showing, toPath, wrapped } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -158,6 +158,103 @@ test('a picture fills the place it has in its own shape, and lines that wrap are
   expect(inCells({ width: 1600, height: 800 }, { width: 50, height: 40 }, cell)).toEqual({ width: 50, height: 13 })
   expect(inCells({ width: 800, height: 1600 }, { width: 50, height: 20 }, cell)).toEqual({ width: 20, height: 20 })
   expect([wrapped([10, 10], 20), wrapped([10, 11], 20), wrapped([30], 20)]).toEqual([1, 2, 1])
+})
+
+test('on Linux a picture is drawn once ffmpeg was found, and drawing starts no search for it', async ($, on) => {
+  let isFound = false
+  const ran: string[] = []
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? isFound : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => { ran.push(e.argv.join(' ')); return { value: { exitCode: 0, stdout: 'width=1600\nheight=900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
+  for (isFound of [false, true]) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `l${isFound}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+      props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
+    } as never)
+    expect(!!(await ui.find({ type: 'Image' }))).toBe(isFound)
+    await ui.unmount()
+  }
+  expect(ran.filter(c => c.includes('-version'))).toEqual([])
+})
+
+test('a picture that may be see-through is never taken for an opaque one', () => {
+  for (const name of ['rgb24', 'gray', 'gray16be', 'yuvj420p', 'yuv444p', 'bgr24']) expect(hasNoAlpha(name)).toBe(true)
+  for (const name of ['rgba', 'bgra', 'rgba64be', 'ya8', 'yuva420p', 'gbrap', 'pal8', '']) expect(hasNoAlpha(name)).toBe(false)
+})
+
+test('on Linux a % in a file name reaches ffmpeg as no pattern for other files', async ($, on) => {
+  const ran: string[][] = []
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => { ran.push([...e.argv]); return { value: { exitCode: 0, stdout: 'width=1600\nheight=900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'p1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: '![Shot](/a/shot%2503d.jpg)', isFirstOfReply: true },
+  } as never)
+  const read = ran.filter(c => /^ff/.test(c[0]!))
+  expect(read.length > 0).toBe(true)
+  expect(read.flat().filter(w => w.includes('%03d'))).toEqual([])
+  await ui.unmount()
+})
+
+test('on Linux temp files go to a new folder only this account can open, whatever the environment says', async ($, on) => {
+  const ran: string[][] = []
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const said: Record<string, string> = { printenv: 'project/cache', mktemp: '/tmp/pretty-chat-x7Kq', ffprobe: 'width=1600\nheight=900' }
+    return { value: { exitCode: 0, stdout: said[e.argv[0]!] ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: '![Shot](/a/b.jpg)', isFirstOfReply: true },
+  } as never)
+  // It never looks at another session's folder: in a container that shares /tmp, nothing says whether that one is still used.
+  expect(ran.filter(c => c[0] === 'find' || c[0] === 'ps')).toEqual([])
+  expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/pretty-chat-XXXXXXXXXX'])
+  const written = ran.filter(c => c[0] === 'ffmpeg').map(c => c[c.length - 1]!)
+  expect(written.length > 0).toBe(true)
+  expect(written.filter(f => !f.startsWith('/tmp/pretty-chat-x7Kq/'))).toEqual([])
+  await ui.unmount()
+})
+
+test('a video filmed upright gets an upright place', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'width=1920\nheight=1080\nrotation=-90', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: '![Clip](/a/clip.mov)' }] }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  // The pictures of a session are measured beside its start, which a test has no engine to finish: give that a moment.
+  await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'v1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    props: { text: '![Clip](/a/clip.mov)', isFirstOfReply: true },
+  } as never)
+  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 24, rows: 20 })
+  await ui.unmount()
+})
+
+test('on Linux Claude hears about pictures even when it is asked before ffmpeg was looked for', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: [], outputStyle: null, traits: [] })
+  expect(told.sections[0]!.text).toContain('![description]')
 })
 
 test('only a terminal on this Mac that opens files itself is sent names; tmux and ssh get the bytes', () => {
