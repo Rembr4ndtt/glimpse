@@ -185,16 +185,16 @@ async function openFile($: EngineInterface, path: string) {
   if (done?.exitCode !== 0) await $.ui.toast(`Could not open ${path}`)
 }
 
-// Temp files live in the person's own temp folder (0700 on macOS; on Linux the
-// runtime folder of this login, which no other machine shares, else the cache folder), never in the shared /tmp, in a
-// folder named for this Claude Code process: loading the plugin anew, which a resume does, finds the same one.
+// Temp files live in the person's own temp folder (0700 on macOS; on Linux the cache folder), never in the shared /tmp, in
+// a folder named for this Claude Code process: loading the plugin anew, which a resume does, finds the same one. Machines
+// that share a home folder, such as a container, each get their own: a process number says nothing about another machine.
 const tempRoot = async ($: EngineInterface) => {
-  const env = async (name: string) => (await $.process.run(['printenv', name])).stdout.trim()
-  const base = (await isMac($))
-    ? (await env('TMPDIR')) || (await $.process.run(['getconf', 'DARWIN_USER_TEMP_DIR'])).stdout.trim()
-    : (await env('XDG_RUNTIME_DIR')) || (await env('XDG_CACHE_HOME')) || ((await env('HOME')) && `${await env('HOME')}/.cache`)
+  const line = async (...argv: string[]) => (await $.process.run(argv)).stdout.trim()
+  const own = await line('printenv', 'HOME')
+  const base = (await isMac($)) ? (await line('printenv', 'TMPDIR')) || (await line('getconf', 'DARWIN_USER_TEMP_DIR'))
+    : (await line('printenv', 'XDG_CACHE_HOME')) || (own && `${own}/.cache`)
   if (!base) throw new Error('no temp folder of your own')
-  return `${base.replace(/\/$/, '')}/pretty-chat`
+  return `${base.replace(/\/$/, '')}/pretty-chat${(await isMac($)) ? '' : `/${(await line('uname', '-n')) || 'here'}`}`
 }
 let tempDir: Promise<string> | undefined
 function temp($: EngineInterface) {
@@ -560,11 +560,11 @@ export const PICTURE_COPY = `function run(argv) {
 }`
 async function copyPicture($: EngineInterface, path: string) {
   const done = await ((await isMac($)) ? $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_COPY, path]) : copyOnLinux($, path)).catch(() => undefined)
-  if (done?.exitCode !== 0) return $.ui.toast(`Could not copy the picture${done?.exitCode === 127 ? ': it needs wl-clipboard or xclip' : ''}`)
+  if (done?.exitCode !== 0) return $.ui.toast(`Could not copy the picture${done && !(await isMac($)) ? ': it needs wl-clipboard on Wayland, xclip on X11' : ''}`)
   await $.ui.toast('Picture copied')
   await tick($, 'picture')
 }
-// wl-copy on Wayland, else xclip; 127 says neither is there. Both stay behind to hand the picture out, so nothing may wait for their output to end.
+// wl-copy on Wayland, else xclip. Both stay behind to hand the picture out, so nothing may wait for their output to end.
 async function copyOnLinux($: EngineInterface, path: string) {
   const png = `${await temp($)}/copy-${Date.now()}.png`
   try {
