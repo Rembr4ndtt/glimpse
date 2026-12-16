@@ -160,6 +160,26 @@ test('a picture fills the place it has in its own shape, and lines that wrap are
   expect([wrapped([10, 10], 20), wrapped([10, 11], 20), wrapped([30], 20)]).toEqual([1, 2, 1])
 })
 
+test('on Linux a picture is drawn once ffmpeg was found, and drawing starts no search for it', async ($, on) => {
+  let isFound = false
+  const ran: string[] = []
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? isFound : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => { ran.push(e.argv.join(' ')); return { value: { exitCode: 0, stdout: 'width=1600\nheight=900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
+  for (isFound of [false, true]) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `l${isFound}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+      props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
+    } as never)
+    expect(!!(await ui.find({ type: 'Image' }))).toBe(isFound)
+    await ui.unmount()
+  }
+  expect(ran.filter(c => c.includes('-version'))).toEqual([])
+})
+
 test('only a terminal on this Mac that opens files itself is sent names; tmux and ssh get the bytes', () => {
   const ghostty = { isTmux: false, isRemote: false, program: 'ghostty', term: 'xterm-ghostty' }
   expect(opensFiles(ghostty)).toBe(true)
