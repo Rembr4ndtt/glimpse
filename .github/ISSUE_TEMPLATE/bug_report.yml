@@ -21,6 +21,6 @@ body:
     attributes:
       label: Versions of Claude Code and pretty-chat
       description: "`claude --version` and `claude plugin list`"
-      placeholder: Claude Code 2.1.348, pretty-chat 0.27.2
+      placeholder: Claude Code 2.1.351, pretty-chat 0.28.0
     validations:
       required: true
