@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, showing, toPath, wrapped } from './register'
+import { blocks, diagram, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -391,4 +391,112 @@ test('a link to a file beside the Markdown file is a whole path, and the web is 
   expect(beside('[w](https://a.dev/b.md) [t](#top) [a](/x/y.md) [m](mailto:a@b.c)', '/r')).toBe('[w](https://a.dev/b.md) [t](#top) [a](/x/y.md) [m](mailto:a@b.c)')
   expect(beside('[p](../../../../etc/a.md)', '/r')).toBe('[p](/etc/a.md)')
   expect(beside('[p](b.md)', 'C:/r')).toBe('[p](C:/r/b.md)')
+})
+
+test('pretty-chat leaves picture thumbnails to Claude Code only where it draws them itself', () => {
+  const ghostty = { version: '2.1.352', setting: '', isGhosttyOrKitty: true }
+  expect(drawsThumbnails(ghostty, true, '2.1.346')).toBe(true)
+  expect(drawsThumbnails({ ...ghostty, version: '2.1.346' }, true, '2.1.346')).toBe(true)
+  expect(drawsThumbnails({ ...ghostty, version: '2.2.0' }, true, '2.1.347')).toBe(true)
+  expect(drawsThumbnails({ ...ghostty, setting: '1' }, true, '2.1.346')).toBe(true)
+  // Older, off the fullscreen layout, switched off, another terminal, or not known yet: pretty-chat draws its own.
+  expect(drawsThumbnails({ ...ghostty, version: '2.1.346' }, true, '2.1.347')).toBe(false)
+  expect(drawsThumbnails(ghostty, false, '2.1.346')).toBe(false)
+  expect(drawsThumbnails({ ...ghostty, setting: '0' }, true, '2.1.346')).toBe(false)
+  expect(drawsThumbnails({ ...ghostty, isGhosttyOrKitty: false }, true, '2.1.346')).toBe(false)
+  expect(drawsThumbnails({ ...ghostty, version: '' }, true, '2.1.346')).toBe(false)
+})
+
+// A session started in Ghostty on Claude Code 2.1.352, as `session.start` learns it.
+function inGhostty(on: Parameters<Parameters<typeof test>[1]>[1], said: unknown[] = []) {
+  const env: Record<string, string> = { TERM_PROGRAM: 'ghostty', TERM: 'xterm-ghostty', HOME: '/home/a' }
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('session.version', () => ({ value: { version: '2.1.352', base: '2.1.352' } }) as never)
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'printenv' ? (env[e.argv[1]!] ?? '') : 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
+  on('session.messages', () => ({ value: said.map((m, i) => ({ ...(m as object), uuid: `u${i}` })) }) as never)
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own</Text> })
+}
+
+test('pasted pictures leave their thumbnails to Claude Code where it draws them', async ($, on) => {
+  inGhostty(on)
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'pasted' ? [{ n: 1, file: '/a/p.png' }] : undefined, version: 1 } }) as never)
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+  for (const isFullscreen of [true, false]) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AbovePrompt', requestId: `a-${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
+      props: {},
+    } as never)
+    expect(!!(await ui.find({ type: 'Text', text: 'own' }))).toBe(isFullscreen)
+    expect(!!(await ui.find({ type: 'Text', text: '#1' }))).toBe(!isFullscreen)
+    await ui.unmount()
+  }
+})
+
+const read = (...paths: string[]) => ({ role: 'assistant', text: '', toolUses: paths.map(p => ({ tool_use_id: p, tool: 'Read', input: { file_path: p } })) })
+const answered = { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: 'x', text: '' }] }
+const says = (text: string, role = 'assistant') => ({ role, text, toolUses: [] })
+
+test('a reply knows which of its pictures Claude Code drew under a Read row earlier in its turn', () => {
+  const first = '![p1](/w/p1.png)\n\n![never](/w/never.png)'
+  const five = ['p1', 'p2', 'p3', 'p4', 'p5'].map(p => `![${p}](/w/${p}.png)`).join('\n\n')
+  const said = [
+    says('show p1', 'user'), says('Reading it first.'), read('/w/p1.png'), answered, says(first),
+    // A new turn: one row of five reads, of which Claude Code draws the last 3.
+    says('five', 'user'), says('Reading five.'), read('/w/p1.png'), answered, read('/w/p2.png'), answered, read('/w/p3.png', '/w/p4.png'), answered,
+    { role: 'assistant', text: '', toolUses: [{ tool_use_id: 'g', tool: 'Grep', input: { pattern: 'x' } }] }, answered, read('/w/p5.png'), answered, says(five),
+    // Text, or a tool that is no read or search, ends a row; an errored read and a file that is no picture draw nothing.
+    says('again', 'user'), read('/w/p1.png', '/w/p2.png', '/w/p3.png'), answered, says('Next row.'), read('/w/p4.png'), answered,
+    { role: 'assistant', text: '', toolUses: [{ tool_use_id: 'b', tool: 'Bash', input: { command: 'ls' } }] }, answered,
+    read('/w/doc.pdf'), { role: 'assistant', text: '', toolUses: [{ tool_use_id: 'e', tool: 'Read', input: { file_path: '/w/p5.png' }, isError: true }] }, answered,
+    says(`${five}\n\nend`),
+    // A picture read in an earlier turn is not drawn above this one.
+    says('once more', 'user'), says('![p1](/w/p1.png)\n\nlater'),
+  ]
+  const whole = thumbsAbove()
+  whole.add(said as never)
+  expect(whole.byReply.get(first)).toEqual(['/w/p1.png'])
+  expect(whole.byReply.get(five)).toEqual(['/w/p3.png', '/w/p4.png', '/w/p5.png'])
+  expect(whole.byReply.get(`${five}\n\nend`)).toEqual(['/w/p1.png', '/w/p2.png', '/w/p3.png', '/w/p4.png'])
+  expect(whole.byReply.get('![p1](/w/p1.png)\n\nlater')).toEqual([])
+  // Read in parts, as a session that goes on is read, it says the same.
+  const parts = thumbsAbove()
+  for (let at = 0; at < said.length; at += 4) parts.add(said.slice(at, at + 4) as never)
+  expect([...parts.byReply]).toEqual([...whole.byReply])
+})
+
+test('a picture Claude Code drew under its Read row is a link in the reply; one never read is drawn', async ($, on) => {
+  const text = '![p1](/w/p1.png)\n\n![never](/w/never.png)'
+  inGhostty(on, [says('show p1', 'user'), read('/w/p1.png'), answered, says(text)])
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  await $.session.start({ source: 'resume', cwd: '/w' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+  for (const isFullscreen of [true, false]) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `d-${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
+      props: { text, isFirstOfReply: true },
+    } as never)
+    expect((await ui.findAll({ type: 'Image' })).length).toBe(isFullscreen ? 1 : 2)
+    expect(!!(await ui.find({ type: 'Markdown', text: /\[p1\]\(file:\/\/\/w\/p1\.png\)/ }))).toBe(isFullscreen)
+    await ui.unmount()
+  }
+})
+
+test('a click on a file link opens the preview only for what it draws; other files keep Claude Code\'s own view', async ($, on) => {
+  const text = '[plan](/w/plan.md) [code](/w/x.ts) [pic](/w/p.png) [doc](/w/My%20doc.pdf) [web](https://x.dev)'
+  expect(pressable(linkable(text), true)).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf'])
+  expect(pressable(linkable(text), false)).toEqual(['file:///w/plan.md'])
+  inGhostty(on)
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  const ui = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'k1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    props: { text, isFirstOfReply: true, onScreen: { first: 0, last: 1 } },
+  } as never)
+  expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf'])
+  await ui.unmount()
 })
