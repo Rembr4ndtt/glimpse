@@ -85,7 +85,26 @@ test('a mermaid diagram that would lose or change a word is not drawn', () => {
   for (const label of ['日本語 ラベル', 'Deploy 🚀', '한국어', 'ｆｕｌｌ', 'Flag 🇮🇩', 'Cafe\u0301']) expect(diagram(`graph LR\n  A["${label}"] --> B`)).toBe('')
   expect(diagram('graph LR\n  A["Café über"] --> B')).toContain('Café über')
   // Kinds it can't draw throw, and so does nonsense. (pie and gantt are drawn by charts.ts: see charts.test.tsx.)
-  for (const text of ['sankey-beta\n  a,b,1', 'not a diagram']) expect(diagram(text)).toBe('')
+  for (const text of ['zenuml\n  A.b()', 'not a diagram']) expect(diagram(text)).toBe('')
+})
+
+test('a .mmd or .mermaid file is drawn as one diagram in the preview pane, and as code where it is not one', async ($, on) => {
+  let text = 'pie\n  "a" : 1'
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/flow.mmd'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }))
+  on('fs.read', () => ({ value: text }))
+  const mount = () => $.ui.mount({
+    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  const drawn = await mount()
+  expect((await drawn.find({ type: 'Text', text: /a +█{30} /s }))?.text).toBeDefined()
+  await drawn.unmount()
+  text = 'zenuml\n  A.b()'
+  const source = await mount()
+  expect((await source.find({ type: 'Text', text: /A\.b\(\)/ }))?.text).toBe(text)
+  await source.unmount()
 })
 
 test('an image line is drawn inline and local links become file links', async () => {

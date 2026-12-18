@@ -110,8 +110,81 @@ test('a quadrantChart is drawn as a box with points', () => {
   falls(`${head}  A: [1.5, 0.2]`, `${head}  A: [0.2]`, `${head}  nonsense line`, 'quadrantChart\n  A: [0.5, 0.5] shape: round', 'quadrantChart\n  x-axis')
 })
 
-test('the types we do not draw still show their source', () => {
-  falls('sankey-beta\n  a,b,1', 'C4Context\n  title x', 'block-beta\n  a b', 'architecture-beta\n  group a(cloud)[A]', 'packet-beta\n  0-7: "x"', 'requirementDiagram\n  requirement r {}', 'kanban\n  todo[Todo]', 'radar-beta\n  axis a', 'treemap-beta\n  "a": 1', 'zenuml\n  A.b()')
+test('a kanban is drawn as columns of cards', () => {
+  const art = diagram("kanban\n  todo[Todo]\n    id1[Create Documentation]\n    docs[Write a blog]\n  id7[In progress]\n    id6[Build the renderer]@{ assigned: 'knsv' }\n  done[Done]")
+  has(art, 'Todo', 'Create Documentation', 'Write a blog', 'In progress', 'Build the renderer', "assigned: 'knsv'", 'Done')
+  expect(art.split('\n').find(l => l.includes('Todo'))).toMatch(/Todo .*In progress .*Done/)
+  falls('kanban\n  a[x\n    b', 'kanban\n  a[A]\n    b[B]\n      c[C]', 'kanban\n    a[A]\n  b[B]', 'kanban')
+})
+
+test('a packet is drawn as rows of bit ranges', () => {
+  const art = diagram('packet-beta\n  title UDP Packet\n  0-15: "Source Port"\n  16-31: "Destination Port"\n  106: "URG"\n  +8: "Next"')
+  has(art, 'UDP Packet', ' 0-15 │ Source Port', '16-31 │ Destination Port', '  106 │ URG', '107-114 │ Next')
+  falls('packet-beta\n  0-15: Source Port', 'packet-beta\n  15-0: "x"', 'packet-beta\n  title x', 'packet-beta\n  0-15 "x"')
+})
+
+test('a requirementDiagram is drawn as boxes and relations', () => {
+  const art = diagram('requirementDiagram\n  requirement test_req {\n    id: 1\n    text: the test text.\n    risk: high\n    verifymethod: test\n  }\n  element test_entity {\n    type: simulation\n  }\n  test_entity - satisfies -> test_req\n  test_req <- contains - test_entity')
+  has(art, '«requirement»', 'test_req', 'id: 1', 'text: the test text.', 'risk: high', 'verifymethod: test', '«element»', 'test_entity', 'type: simulation', 'test_entity ──satisfies──► test_req', 'test_entity ──contains──► test_req')
+  falls(
+    'requirementDiagram\n  element e {\n    type: x\n  }\n  e - satisfies -> nope',
+    'requirementDiagram\n  requirement r {\n    color: red\n  }',
+    'requirementDiagram\n  requirement r {\n    id: 1',
+    'requirementDiagram\n  requirement r {\n    id: 1\n  }\n  style r fill:#f9f',
+    'requirementDiagram',
+  )
+})
+
+test('a block diagram is drawn as boxes in columns', () => {
+  const art = diagram('block-beta\n  columns 3\n  a["Alpha"] b:2\n  c d e\n  a --> b\n  c -- "uses" --> e')
+  has(art, 'Alpha', 'Alpha ──► b', 'c ──uses──► e')
+  expect(art.split('\n').filter(l => l.startsWith('╭')).length).toBe(2)
+  expect(art.split('\n').find(l => l.includes('Alpha'))).toMatch(/Alpha +│ +│ +b +│/)
+  falls('block-beta\n  block:grp\n    a\n  end', 'block-beta\n  a --> z', 'block-beta\n  columns 2\n  a:3', 'block-beta\n  a{{hex}}', 'block-beta')
+})
+
+test('an architecture diagram is drawn as groups, services and edges', () => {
+  const art = diagram('architecture-beta\n  group api(cloud)[API]\n  service db(database)[Database] in api\n  service server(server)[Server] in api\n  service gw(internet)[Gateway]\n  junction j\n  db:L -- R:server\n  server:R --> L:gw\n  gw:T <-- B:j')
+  has(art, '▣ API', '├── • Database', '└── • Server', '• Gateway', '◦ j', 'Database ─── Server', 'Server ──► Gateway', 'Gateway ◄── j')
+  falls('architecture-beta\n  service a(x)[A]\n  a:L -- R:z', 'architecture-beta\n  service a(x)[A] in nope', 'architecture-beta\n  service a(x)[]', 'architecture-beta\n  service a(x)[A]\n  service b(x)[B]\n  a:R -[t]- L:b', 'architecture-beta')
+})
+
+test('a C4 diagram is drawn as boxes in boundaries, with a list of relations', () => {
+  const art = diagram('C4Context\n  title System Context\n  Person(customer, "Customer", "A bank customer")\n  Enterprise_Boundary(b0, "Bank") {\n    System(app, "Internet Banking", "Lets customers view accounts")\n    SystemDb_Ext(core, "Mainframe", "Stores everything")\n  }\n  Rel(customer, app, "Uses", "HTTPS")\n  UpdateRelStyle(customer, app, $offsetY="-40")')
+  has(art, 'System Context', '«Person»', 'Customer', 'A bank customer', 'Bank «Enterprise_Boundary»', 'Internet Banking', 'Lets customers view accounts', '«SystemDb_Ext»', 'Mainframe', 'Stores everything', 'Customer ──Uses [HTTPS]──► Internet Banking')
+  expect(art.split('\n').find(l => l.includes('Internet Banking') && l.startsWith('│'))).toBeDefined()
+  falls(
+    'C4Context\n  Person(a, "A")\n  Rel(a, nope, "x")',
+    'C4Context\n  AddElementTag("t")',
+    'C4Dynamic\n  Person(a, "A")\n  Person(b, "B")\n  RelIndex(1, a, b, "x")',
+    'C4Context\n  Enterprise_Boundary(b0, "Bank") {\n    Person(a, "A")',
+    'C4Context\n  Person(a, "A", $tags="t")',
+    'C4Context',
+  )
+})
+
+test('a sankey is drawn as flows with a bar', () => {
+  const art = diagram('sankey-beta\n  A,B,10\n  A,"C, d",5')
+  expect(art).toMatch(/A ──10──► B +█{20}\n/)
+  expect(art).toMatch(/A ──5───► C, d +█{10}$/)
+  falls('sankey-beta\n  A,B,x', 'sankey-beta\n  A,B', 'sankey-beta\n  A,B,1,2', 'sankey-beta\n  A,"B,1', 'sankey-beta')
+})
+
+test('a radar is drawn as bars per curve', () => {
+  const art = diagram('radar-beta\n  title Grades\n  axis m["Math"], s["Science"], e["English"]\n  curve a["Alice"]{85, 90, 80}\n  curve b["Bob"]{70, 75, 85}\n  max 100\n  min 0\n  graticule polygon')
+  has(art, 'Grades', 'Alice', 'Bob', 'Math', 'Science', 'English', '90', '75')
+  expect(art).toMatch(/Math +█{17} +85/)
+  falls('radar-beta\n  axis a, b\n  curve c{1}', 'radar-beta\n  axis a\n  curve c{x}', 'radar-beta\n  axis a\n  nonsense', 'radar-beta\n  axis a', 'radar-beta')
+})
+
+test('a treemap is drawn as an indented tree with values', () => {
+  const art = diagram('treemap-beta\n"Section 1"\n    "Leaf 1.1": 12\n    "Section 1.2":::class1\n      "Leaf 1.2.1": 12\n"Section 2"\n    "Leaf 2.1": 20')
+  expect(art).toBe('Section 1\n├── Leaf 1.1  12\n└── Section 1.2\n    └── Leaf 1.2.1  12\nSection 2\n└── Leaf 2.1  20')
+  falls('treemap-beta\nSection 1', 'treemap-beta\n"a": x', 'treemap-beta')
+})
+
+test('zenuml still shows its source', () => {
+  falls('zenuml\n  A.b()', 'not a diagram')
   // Wide characters fall back here as in every diagram.
-  falls('pie\n  "日本" : 1', 'journey\n  A: 3: 🚀', 'mindmap\n  root\n    Deploy 🚀')
+  falls('pie\n  "日本" : 1', 'journey\n  A: 3: 🚀', 'mindmap\n  root\n    Deploy 🚀', 'sankey-beta\n  A,日本,1', 'kanban\n  a[日本]')
 })
