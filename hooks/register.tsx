@@ -732,6 +732,31 @@ export function diagram(source: string) {
   return art
 }
 
+// The languages Claude Code highlights (highlight.js ids and aliases, measured on 2.1.352). Over code in any other it
+// puts a line with the language, which the frame's label would repeat.
+// shortcut: a list, since nothing tells a plugin which languages it highlights; measure again if a fence shows its language twice.
+const HIGHLIGHTED = new Set(`
+abnf accesslog actionscript ada ado adoc ahk angelscript apache apacheconf applescript arcade arduino arm armasm as
+asc asciidoc aspectj atom autohotkey autoit avrasm awk axapta bash basic bat bf bind bnf brainfuck c c# c++ cal
+capnp capnproto cc ceylon cjs clean clj clojure clojure-repl cls cmake cmake.in cmd coffee coffeescript console coq
+cos cpp cr craftcms crm crmsh crystal cs csharp cson csp css cts cxx d dart dcl delphi dfm diff django dns do docker
+dockerfile dos dpr dsconfig dst dts dust ebnf edn elixir elm erb erl erlang erlang-repl ex excel exs f# f90 f95
+feature fix flix fortran fs fsharp gams gauss gcode gemspec gherkin glsl gms go golang golo gql gradle graph graphql
+groovy gss gyp h h++ haml handlebars haskell haxe hbs hh hpp hs hsp html html.handlebars html.hbs htmlbars http
+https hx hxx hy hylang i7 iced icl inform7 ini ino instances ipython irb irpf90 java javascript jboss-cli jinja
+jldoctest js json jsonc jsp jsx julia julia-repl k kdb kotlin kt kts lasso lassoscript latex ldif leaf less lisp
+livecodeserver livescript llvm ls lsl lua m mak make makefile markdown matlab md mel mercury mikrotik mips mipsasm
+mizar mjs mk mkd mkdown ml mm mojolicious monkey moo moon moonscript mts n1ql nc nestedtext nginx nginxconf nim nix
+nixos node-repl nsis nt obj-c obj-c++ objc objective-c++ objectivec ocaml openscad osascript oxygene p21 parser3 pas
+pascal patch pb pbi pcmk pde perl pf pf.conf pgsql php php-template pl plaintext plist pluto pm podspec pony
+postgres postgresql powershell pp processing profile prolog properties proto protobuf ps ps1 puppet purebasic pwsh
+py pycon python python-repl q qml qt r rb re reasonml rib roboconf routeros rs rsl rss ruby ruleslanguage rust sas
+scad scala scheme sci scilab scm scss sh shell shellsession smali smalltalk sml sql st stan stanfuncs stata step
+step21 stp styl stylus subunit sv svg svh swift taggerscript tao tap tcl tex text thor thrift tk toml tp ts tsx twig
+txt typescript v vala vb vbnet vbs vbscript vbscript-html verilog vhdl vim wasm wildfly-cli wren wsf x++ x86asm
+xhtml xjb xl xls xlsx xml xpath xq xqm xquery xsd xsl yaml yml zep zephir zone zsh
+`.split(/\s+/))
+
 // Code in a frame as wide as its longest line: the language on the top line, the copy icon on the right line beside the
 // first row of code. Neither takes room from the code. A press puts the code alone on the clipboard.
 // Both are moved onto the line with a negative margin, not position: absolute: an absolute Box half scrolled out of view
@@ -747,7 +772,7 @@ function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolv
         <Box borderStyle="round" borderColor={C.frame} paddingX={2} paddingY={1} flexDirection="column">
           {/* Room for the language over tiny code; the engine refuses minWidth on a Box that holds its own drawing. */}
           {language && <Box width={language.length} height={0} />}
-          {isDrawn ? <Text>{art}</Text> : code}
+          {isDrawn ? <Text>{art}</Text> : language && !HIGHLIGHTED.has(language.toLowerCase()) ? <Text>{source}</Text> : code}
         </Box>
         {/* A space each side pads the box the pointer highlights, and gives the wide glyph its second cell. */}
         <Box marginTop={2} marginLeft={-2} flexShrink={0} width={3}>
