@@ -73,7 +73,7 @@ You don't have to ask for it. pretty-chat adds a short note to Claude's instruct
 
 Each block gets a frame, its language on top and a copy icon beside the first line. One click copies the code and nothing else.
 
-A `mermaid` block is drawn as a diagram in box lines. Where it would not fit, or would lose a word, you see its source instead. Copy still copies the source.
+A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey and quadrantChart are drawn by pretty-chat itself. Where a diagram would not fit, or would lose a word, you see its source instead, and so does every other type (sankey, C4, block, architecture, packet, requirement, kanban, radar, treemap, zenuml). Copy still copies the source.
 
 ![Clicking the copy icon of a code block; it turns into a check mark](docs/code.gif)
 
