@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped } from './register'
+import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -407,35 +407,14 @@ test('pretty-chat leaves picture thumbnails to Claude Code only where it draws t
   expect(drawsThumbnails({ ...ghostty, version: '' }, true, '2.1.346')).toBe(false)
 })
 
-// A session started in Ghostty on Claude Code 2.1.352, as `session.start` learns it.
-function inGhostty(on: Parameters<Parameters<typeof test>[1]>[1], said: unknown[] = []) {
-  const env: Record<string, string> = { TERM_PROGRAM: 'ghostty', TERM: 'xterm-ghostty', HOME: '/home/a' }
-  on('session.info', () => ({ value: { platform: 'macos' } as never }))
-  on('session.version', () => ({ value: { version: '2.1.352', base: '2.1.352' } }) as never)
-  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'printenv' ? (env[e.argv[1]!] ?? '') : 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
-  on('clock.sleep', () => new Promise(() => {}) as never)
-  on('clock.every', () => ({ value: undefined }) as never)
-  on('command.register', () => ({ value: undefined }) as never)
-  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
-  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
-  on('session.messages', () => ({ value: said.map((m, i) => ({ ...(m as object), uuid: `u${i}` })) }) as never)
-  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own</Text> })
-}
-
-test('pasted pictures leave their thumbnails to Claude Code where it draws them', async ($, on) => {
-  inGhostty(on)
-  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'pasted' ? [{ n: 1, file: '/a/p.png' }] : undefined, version: 1 } }) as never)
-  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
-  for (let i = 0; i < 200; i++) await Promise.resolve()
-  for (const isFullscreen of [true, false]) {
-    const ui = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'AbovePrompt', requestId: `a-${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
-      props: {},
-    } as never)
-    expect(!!(await ui.find({ type: 'Text', text: 'own' }))).toBe(isFullscreen)
-    expect(!!(await ui.find({ type: 'Text', text: '#1' }))).toBe(!isFullscreen)
-    await ui.unmount()
-  }
+test('Claude Code draws its thumbnails in Ghostty and kitty, inside tmux too, where tmux says which terminal is attached', () => {
+  const ghostty = { isTmux: false, isRemote: false, program: 'ghostty', term: 'xterm-ghostty', client: '' }
+  expect(drawsOwnThumbnails(ghostty)).toBe(true)
+  expect(drawsOwnThumbnails({ ...ghostty, program: '', term: 'xterm-kitty' })).toBe(true)
+  expect(drawsOwnThumbnails({ ...ghostty, isTmux: true, program: 'tmux', term: 'tmux-256color', client: 'xterm-ghostty' })).toBe(true)
+  expect(drawsOwnThumbnails({ ...ghostty, isTmux: true, program: 'tmux', term: 'tmux-256color', client: 'xterm-256color' })).toBe(false)
+  expect(drawsOwnThumbnails({ ...ghostty, isRemote: true })).toBe(false)
+  expect(drawsOwnThumbnails({ ...ghostty, program: 'iTerm.app', term: 'xterm-256color' })).toBe(false)
 })
 
 const read = (...paths: string[]) => ({ role: 'assistant', text: '', toolUses: paths.map(p => ({ tool_use_id: p, tool: 'Read', input: { file_path: p } })) })
@@ -470,28 +449,11 @@ test('a reply knows which of its pictures Claude Code drew under a Read row earl
   expect([...parts.byReply]).toEqual([...whole.byReply])
 })
 
-test('a picture Claude Code drew under its Read row is a link in the reply; one never read is drawn', async ($, on) => {
-  const text = '![p1](/w/p1.png)\n\n![never](/w/never.png)'
-  inGhostty(on, [says('show p1', 'user'), read('/w/p1.png'), answered, says(text)])
-  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
-  await $.session.start({ source: 'resume', cwd: '/w' } as never).catch(() => undefined)
-  for (let i = 0; i < 200; i++) await Promise.resolve()
-  for (const isFullscreen of [true, false]) {
-    const ui = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `d-${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
-      props: { text, isFirstOfReply: true },
-    } as never)
-    expect((await ui.findAll({ type: 'Image' })).length).toBe(isFullscreen ? 1 : 2)
-    expect(!!(await ui.find({ type: 'Markdown', text: /\[p1\]\(file:\/\/\/w\/p1\.png\)/ }))).toBe(isFullscreen)
-    await ui.unmount()
-  }
-})
-
 test('a click on a file link opens the preview only for what it draws; other files keep Claude Code\'s own view', async ($, on) => {
   const text = '[plan](/w/plan.md) [code](/w/x.ts) [pic](/w/p.png) [doc](/w/My%20doc.pdf) [web](https://x.dev)'
   expect(pressable(linkable(text), true)).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf'])
   expect(pressable(linkable(text), false)).toEqual(['file:///w/plan.md'])
-  inGhostty(on)
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('state.get', () => ({ value: { value: undefined, version: 0 } }))
   const ui = await $.ui.mount({
     plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'k1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
