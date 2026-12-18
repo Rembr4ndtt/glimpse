@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
+import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
@@ -52,6 +53,8 @@ const PICTURE = /\.(png|jpe?g|webp|gif|heic|tiff?|bmp)$/i
 const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
 const AUDIO = /\.(mp3|m4a|wav|aac|flac|ogg|opus|aiff?|caf)$/i
 const MARKDOWN = /\.(md|markdown)$/i
+// A whole file of one mermaid diagram: drawn as a fence of its own.
+const MERMAID = /\.(mmd|mermaid)$/i
 const PDF = /\.pdf$/i
 const MD_CHARS = 90_000
 const MD_READ = 400_000
@@ -703,6 +706,44 @@ async function openPreview($: EngineInterface, path: string) {
 }
 
 // A ```mermaid fence drawn in box-drawing lines by beautiful-mermaid; '' where it can't be drawn whole.
+// Newer syntax beautiful-mermaid doesn't read, as the older syntax it does: `A@{ shape: cyl, label: "x" }` is `A[("x")]`,
+// an edge id (`A e1@--> B`) and its animation lines are dropped, a sequence participant's `@{ "type": ... }` is a shape.
+const SHAPES: Record<string, [string, string]> = {
+  rect: ['[', ']'], rectangle: ['[', ']'], proc: ['[', ']'], process: ['[', ']'], rounded: ['(', ')'], event: ['(', ')'],
+  stadium: ['([', '])'], terminal: ['([', '])'], subproc: ['[[', ']]'], subroutine: ['[[', ']]'], 'fr-rect': ['[[', ']]'],
+  cyl: ['[(', ')]'], cylinder: ['[(', ')]'], db: ['[(', ')]'], database: ['[(', ')]'], circle: ['((', '))'], circ: ['((', '))'],
+  diamond: ['{', '}'], decision: ['{', '}'], question: ['{', '}'], hex: ['{{', '}}'], hexagon: ['{{', '}}'], prepare: ['{{', '}}'],
+  'lean-r': ['[/', '/]'], 'lean-right': ['[/', '/]'], 'in-out': ['[/', '/]'], 'lean-l': ['[\\', '\\]'], 'lean-left': ['[\\', '\\]'],
+  'out-in': ['[\\', '\\]'], 'trap-b': ['[/', '\\]'], 'trap-bottom': ['[/', '\\]'], priority: ['[/', '\\]'],
+  'trap-t': ['[\\', '/]'], 'trap-top': ['[\\', '/]'], manual: ['[\\', '/]'], 'dbl-circ': ['(((', ')))'], 'double-circle': ['(((', ')))'],
+  odd: ['>', ']'],
+}
+const KEYS = /(?:"(\w+)"|(\w+))\s*:\s*(?:"([^"]*)"|([\w-]+))/g
+// The keys of `{ shape: cyl, "label": "x" }`; undefined where something else is in it.
+const keys = (inner: string) => inner.replace(KEYS, '').replace(/[\s,]/g, '') ? undefined : new Map([...inner.matchAll(KEYS)].map(m => [m[1] ?? m[2]!, m[3] ?? m[4]!]))
+function modern(source: string) {
+  if (/^(graph|flowchart)\b/.test(source)) {
+    return source.split('\n').filter(l => !/^\s*\w+@\{\s*(?:animate|animation|curve|step)\b[^}]*\}\s*$/.test(l)).join('\n')
+      .replace(/(\w+)@\{([^{}]*)\}/g, (all, id: string, inner: string) => {
+        const k = keys(inner), shape = k?.get('shape')
+        // A shape it has no outline for is a box: the label is the text.
+        const pair = shape === undefined ? undefined : SHAPES[shape] ?? ['[', ']']
+        return pair && [...k!.keys()].every(x => x === 'shape' || x === 'label') ? `${id}${pair[0]}"${k!.get('label') ?? id}"${pair[1]}` : all
+      })
+      .replace(/(?<=\s)\w+@(?=--|==|-\.)/g, '')
+      // An invisible link only sets the layout: its two ends are nodes with nothing between them.
+      .replace(/[ \t]*~~~[ \t]*/g, '\n')
+  }
+  if (/^sequenceDiagram\b/.test(source)) {
+    return source.replace(/^(\s*(?:participant|actor)\s+\w+)@\{([^{}]*)\}(\s+as\s+\S.*)?$/gm, (all, head: string, inner: string, as?: string) => {
+      const k = keys(inner)
+      if (!k || ![...k.keys()].every(x => x === 'type' || x === 'alias') || (as && k.has('alias'))) return all
+      return head + (as ?? (k.has('alias') ? ` as ${k.get('alias')}` : ''))
+    })
+  }
+  return source
+}
+
 // Words of the source that are syntax, not text in the drawing.
 const SYNTAX = /^(graph|flowchart|subgraph|end|direction|TB|TD|BT|RL|LR|stateDiagram|v2|state|sequenceDiagram|participant|actor|as|Note|note|over|left|right|of|loop|alt|else|opt|par|and|rect|activate|deactivate|autonumber|classDiagram|class|erDiagram)$/
 const WORD = /[\p{L}\p{N}_]+/gu
@@ -710,25 +751,58 @@ const WORD = /[\p{L}\p{N}_]+/gu
 const WIDE = /[\p{Extended_Pictographic}\p{M}\u{1F1E6}-\u{1F1FF}\u200B-\u200F\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]/u
 // shortcut: kept for the session, a few hundred bytes a diagram; cap it if sessions hold thousands.
 const diagrams = new Map<string, string>()
-export function diagram(source: string) {
-  let art = diagrams.get(source)
+// `room` only sizes a gantt, in steps of 10 so that a resize doesn't fill the cache.
+export function diagram(raw: string, room = 80) {
+  const key = /gantt/.test(raw) ? `${Math.floor(room / 10)}\n${raw}` : raw
+  let art = diagrams.get(key)
   if (art !== undefined) return art
+  // Frontmatter and %%{init}%% directives carry settings, not text, but for a `title:`, which heads the drawing.
+  let source = raw.replace(/\r/g, '').replace(/%%\{[\s\S]*?\}%%[ \t]*/g, '')
+  let title = ''
+  const front = /^\s*---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(source)
+  if (front) {
+    source = source.slice(front[0].length)
+    const t = /^title:[ \t]*(.*?)[ \t]*$/m.exec(front[1]!)?.[1] ?? ''
+    title = (/^(["'])(.*)\1$/.exec(t)?.[2] ?? t).trim()
+    // A title in the diagram wins over this one.
+    if (!/^\s*(graph|flowchart|stateDiagram|classDiagram|erDiagram|sequenceDiagram)/.test(source) && /^[ \t]*title[ \t]+\S/m.test(source)) title = ''
+  }
+  // Read aloud, not drawn.
+  source = source.replace(/^[ \t]*accDescr[ \t]*\{[^}]*\}[ \t]*$/gm, '').replace(/^[ \t]*acc(?:Title|Descr)[ \t]*:.*$/gm, '').replace(/^(\s*%%[^\n]*\n)*\s*/, '')
+  // Only a gitGraph names its first branch from a setting; the drawing would say `main`.
+  if (/mainBranchName/.test(raw) && /^gitGraph\b/.test(source)) { diagrams.set(key, ''); return '' }
   art = ''
   // It counts each character as one cell, so one of these would push its box out of line.
-  if (!WIDE.test(source)) try {
+  const isWide = WIDE.test(source + title)
+  // The types it doesn't draw: charts.ts draws seven of them, and gives '' where one can't be read whole.
+  const own = isWide ? undefined : chart(source, Math.floor(room / 10) * 10)
+  if (own !== undefined) art = own
+  else if (!isWide) try {
+    // A state diagram allows a comment after a line.
+    if (/^stateDiagram/.test(source)) source = source.replace(/[ \t]+%%.*$/gm, '')
     // Its parser reads `A-->B` as one node `A--` and drops B: a space before the arrow, outside any label, keeps them apart.
-    const spaced = source.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
+    // A class or ER relation has `o--`, `}o--o{`: there that space would break it.
+    const norm = modern(source)
+    const spaced = /^(classDiagram|erDiagram)/.test(source) ? norm : norm.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
     art = renderMermaidASCII(spaced, { colorMode: 'none', paddingY: 1 }).split('\n').map(l => l.trimEnd()).join('\n')
+    // A chart shows its numbers by position and has no room for the y axis title: the line above has it.
+    const isChart = /^xychart/.test(source)
+    const yTitle = isChart ? /^[ \t]*y-axis[ \t]+(?:"([^"]*)"|([^\s\d]\S*))/m.exec(source) : null
+    if (yTitle) art = `↑ ${yTitle[1] ?? yTitle[2]}\n${art}`
     // It drops other things it can't read without a fault, so each word of the source must be in the drawing. Not drawn
     // as written: the header, styling lines, tags, ids that have a label and aliases.
-    const body = source.split('\n').slice(1).filter(l => !/^\s*(%%|style|classDef|class |linkStyle|click)/.test(l)).join('\n').replace(/<[^>]*>|:::\w+/g, ' ')
+    let body = norm.split('\n').slice(1).filter(l => !/^\s*(%%|style|classDef|class |linkStyle|click)/.test(l)).join('\n').replace(/<[^>]*>|:::\w+/g, ' ')
+    // The `o` of `o--` and `--o` is an arrowhead.
+    body = body.replace(/(?<![\w])o--|--o(?![\w])/g, ' -- ')
+    if (isChart) body = body.replace(/^[ \t]*y-axis\b.*$/gm, '').replace(/\b\d+(?:\.\d+)?\b|\b(?:title|x-axis|bar|line|horizontal)\b/g, ' ')
     const named = new Set([...(body.match(/\w+(?:-\w+)*(?=\s*(\[|\(|\{|>[^>]))/g) ?? []), ...[...body.matchAll(/\b(?:participant|actor)\s+(\S+)\s+as\b/g)].map(m => m[1]!)])
     const drawn = new Set(art.match(WORD))
     if (body.replace(/\w+(?:-\w+)*/g, w => (named.has(w) ? ' ' : w)).match(WORD)?.some(w => !SYNTAX.test(w) && !drawn.has(w))) art = ''
   } catch {
     art = ''
   }
-  diagrams.set(source, art)
+  if (art && title) art = `${title}\n\n${art}`
+  diagrams.set(key, art)
   return art
 }
 
@@ -764,7 +838,7 @@ xhtml xjb xl xls xlsx xml xpath xq xqm xquery xsd xsl yaml yml zep zephir zone z
 function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, source: string, language: string | undefined, key: string, id: string, isDone: boolean, code: JSX.Element, icon: string, room: number) {
   const { Box, Button, Text } = ui
   // A diagram where it fits: the frame and the copy icon take 7 columns.
-  const art = language?.toLowerCase() === 'mermaid' ? diagram(source) : ''
+  const art = language?.toLowerCase() === 'mermaid' ? diagram(source, room) : ''
   const isDrawn = !!art && Math.max(...art.split('\n').map(l => l.length)) + 7 <= room
   return (
     <Box key={`${key}-row`} flexDirection="column-reverse" alignSelf="flex-start">
@@ -1292,7 +1366,8 @@ export const register: Register = (on, options) => {
     const name = (f: string) => f.split('/').pop() ?? f
     const short = (f: string) => (name(f).length > 18 ? `${name(f).slice(0, 8)}…${name(f).slice(-8)}` : name(f))
     const ext = (name(path).split('.').pop() ?? '').toUpperCase()
-    const isMd = MARKDOWN.test(path)
+    const isMermaid = MERMAID.test(path)
+    const isMd = MARKDOWN.test(path) || isMermaid
     const canShow = (await hasDrawing($)) && (PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path))
     const isPdf = canShow && PDF.test(path)
     const isAudio = canShow && AUDIO.test(path)
@@ -1350,7 +1425,10 @@ export const register: Register = (on, options) => {
     const mdText = isMd ? await $.fs.read(path, { length: MD_READ }).catch(() => undefined) : undefined
     // A read that filled its whole length stopped before the file's end.
     const isCut = mdText !== undefined && (mdText.length > MD_CHARS || new TextEncoder().encode(mdText).length >= MD_READ)
-    const md = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    const cut = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    // The file as the one fence of a page, longer than any run of backticks in it, so Claude Code draws it as code where it can't be a diagram.
+    const mark = '`'.repeat(Math.max(3, ...(cut?.match(/`+/g) ?? []).map(r => r.length + 1)))
+    const md = cut !== undefined && isMermaid ? `${mark}mermaid\n${cut.replace(/\n+$/, '')}\n${mark}` : cut
     const close = (at: number) => update($, preview, q => {
       const tabs = q.tabs.filter((_, i) => i !== at)
       return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
