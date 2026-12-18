@@ -706,12 +706,16 @@ async function openPreview($: EngineInterface, path: string) {
 // Words of the source that are syntax, not text in the drawing.
 const SYNTAX = /^(graph|flowchart|subgraph|end|direction|TB|TD|BT|RL|LR|stateDiagram|v2|state|sequenceDiagram|participant|actor|as|Note|note|over|left|right|of|loop|alt|else|opt|par|and|rect|activate|deactivate|autonumber|classDiagram|class|erDiagram)$/
 const WORD = /[\p{L}\p{N}_]+/gu
+// Characters not one cell wide: East Asian wide and fullwidth, emoji, flags, combining and zero-width marks.
+const WIDE = /[\p{Extended_Pictographic}\p{M}\u{1F1E6}-\u{1F1FF}\u200B-\u200F\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]/u
 // shortcut: kept for the session, a few hundred bytes a diagram; cap it if sessions hold thousands.
 const diagrams = new Map<string, string>()
 export function diagram(source: string) {
   let art = diagrams.get(source)
   if (art !== undefined) return art
-  try {
+  art = ''
+  // It counts each character as one cell, so one of these would push its box out of line.
+  if (!WIDE.test(source)) try {
     // Its parser reads `A-->B` as one node `A--` and drops B: a space before the arrow, outside any label, keeps them apart.
     const spaced = source.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
     art = renderMermaidASCII(spaced, { colorMode: 'none', paddingY: 1 }).split('\n').map(l => l.trimEnd()).join('\n')
