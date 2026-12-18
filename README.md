@@ -183,7 +183,7 @@ Run `/config` and set jendela's **Palette**:
 ## What it reads and runs
 
 - **Nothing is sent over the network.**
-- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, the note asks Claude to send files with SendUserFile instead, since the Claude app and claude.ai can't open a path on your computer. You can read it in [`register.tsx`](hooks/register.tsx) (`showing`) and turn it off in `/config`.
+- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line goes with a message each time it comes from somewhere else than the last one: from the Claude app or claude.ai, Claude sends files with SendUserFile; typed at the terminal, it shows them as the note says. You can read both in [`register.tsx`](hooks/register.tsx) (`showing`, `FROM_APP`, `FROM_TERMINAL`) and turn them off in `/config`.
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, jendela reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where jendela shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.

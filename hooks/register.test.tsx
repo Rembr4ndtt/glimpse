@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped } from './register'
+import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, FROM_APP, FROM_TERMINAL, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -470,15 +470,29 @@ test('Claude is told how to show a file, last and only where a terminal draws', 
   expect(showing(false)).not.toContain('![')
 })
 
-test('under Remote Control Claude sends files with SendUserFile, since claude.ai and the app open no local path', async ($, on) => {
+test('the session note stays the terminal one under Remote Control, since a session note is fixed at its first render', async ($, on) => {
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('prompt.compose', () => ({ sections: [] }))
-  // Measured on 2.1.352: a claude.ai viewer adds no surface, and Claude Code offers SendUserFile only while Remote Control is on.
   const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: ['Read', 'SendUserFile'], outputStyle: null, traits: [] })
-  expect(told.sections.map(s => s.id)).toEqual(['jendela:showing-files'])
-  const text = told.sections[0]!.text
-  expect(text).toContain('SendUserFile')
-  expect(text).not.toContain('](/')
+  expect(told.sections).toEqual([{ id: 'jendela:showing-files', text: showing(true), scope: 'session' }])
+})
+
+test('under Remote Control each change of where a message came from gets one line on how to show files', async ($, on) => {
+  let tools = ['Read', 'SendUserFile']
+  on('tool.list', () => ({ value: tools.map(name => ({ name, description: '' })) as never }))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  const send = async (kind: 'composer' | 'bridge') => (await $.prompt.submit({ text: 'hi', wait: false, origin: { kind } })).context ?? []
+  // Measured on 2.1.352: one line per switch made claude.ai messages get SendUserFile and terminal ones a path picture.
+  expect(await send('bridge')).toEqual([FROM_APP])
+  expect(await send('bridge')).toEqual([])
+  expect(await send('composer')).toEqual([FROM_TERMINAL])
+  expect(await send('composer')).toEqual([])
+  expect(await send('bridge')).toEqual([FROM_APP])
+  tools = ['Read']
+  expect(await send('composer')).toEqual([])
+  tools = ['Read', 'SendUserFile']
+  // Remote Control on again: Claude Code's own reminder says SendUserFile, so the first terminal message hears otherwise.
+  expect(await send('composer')).toEqual([FROM_TERMINAL])
 })
 
 test('a picture is written only into a temp folder that was made again if it went missing', async ($, on) => {

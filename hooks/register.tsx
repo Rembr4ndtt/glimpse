@@ -1341,7 +1341,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
 }
 
 // What Claude is told, so a file it wants seen can be seen: without it, it leaves a bare path. Where no picture is drawn,
-// every file is a link. The text changes only with Remote Control (`sending`), which keeps the prompt cache.
+// every file is a link.
 export const showing = (hasPictures: boolean) => `# Showing files
 
 The person reads your replies in a terminal that opens local files. A file you read is shown only to you. So when you made a file for them, or they asked to see one, put it in the reply${hasPictures ? `:
@@ -1350,9 +1350,11 @@ The person reads your replies in a terminal that opens local files. A file you r
 - PDF, Markdown and any other file: [name](/full/path). One click opens it beside the chat.` : ' as [name](/full/path). One click opens it beside the chat.'}
 
 Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
-export const sending = `# Showing files
-
-Remote Control is on, so the person may be reading your replies in the Claude app or on claude.ai, where a path in a reply opens nothing. A file you read is shown only to you. So when you made a file for them, or they asked to see one, send it with SendUserFile, and leave its path out of the reply. In an answer about files, such as what a folder holds, write plain names.`
+// Under Remote Control, one line each time a message comes from elsewhere than the last: a session note is fixed at its
+// first render, and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352).
+export const FROM_APP = 'This message came from the Claude app or claude.ai: send any file they should see with SendUserFile, not as a path picture.'
+export const FROM_TERMINAL = 'This message was typed at the terminal: show files as the Showing files note says, not with SendUserFile.'
+let lastFrom: 'composer' | 'bridge' | undefined
 
 export const register: Register = (on, options) => {
   C = PALETTES[String(options.palette)] ?? PALETTES.theme!
@@ -1360,11 +1362,9 @@ export const register: Register = (on, options) => {
     on('prompt.compose', async ($, e, next) => {
       const { sections } = await next(e)
       if (!e.surfaces.includes('terminal')) return { sections }
-      // A claude.ai viewer adds no surface; Claude Code offers SendUserFile only while Remote Control is on (2.1.352).
-      // The note changes only when Remote Control is turned on or off, so it waits for the ffmpeg answer.
+      // The note is fixed at its first render, so it waits for the ffmpeg answer. Remote Control is told per message (FROM_APP).
       await findFfmpeg($).catch(() => undefined)
-      const text = e.tools.includes('SendUserFile') ? sending : showing(await hasDrawing($))
-      return { sections: [...sections, { id: 'jendela:showing-files', text, scope: 'session' as const }] }
+      return { sections: [...sections, { id: 'jendela:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
     })
   }
   on('prompt.edit', async ($, e, next) => {
@@ -1388,7 +1388,16 @@ export const register: Register = (on, options) => {
     await forget($, list.map(x => x.file).filter(f => !open.includes(f)))
     thumbs.clear()
     ready.clear()
-    return next(e)
+    const from = e.origin.kind
+    if (options.tellClaude === false || e.command || (from !== 'composer' && from !== 'bridge')) return next(e)
+    // Claude Code offers SendUserFile only while Remote Control is on (2.1.352).
+    if (!(await $.tool.list().catch(() => [])).some(t => t.name === 'SendUserFile')) {
+      lastFrom = undefined
+      return next(e)
+    }
+    if (from === lastFrom) return next(e)
+    lastFrom = from
+    return next({ ...e, context: [...(e.context ?? []), from === 'bridge' ? FROM_APP : FROM_TERMINAL] })
   })
 
   // Small thumbnails of the draft's pictures, side by side above the prompt, where Claude Code doesn't show its own.

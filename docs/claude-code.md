@@ -40,7 +40,7 @@ A change here usually shows up in validate, the types or the tests.
 | Code has no frame | `ui.render` on `CodeBlock` |
 | The preview doesn't open or close | `$.ui.open`, `ui.render` on `Pane`, `ui.close` |
 | Claude stops showing pictures by itself | `prompt.compose`, where our short note is added |
-| Under Remote Control, Claude writes picture paths the app can't open | `SendUserFile` in `prompt.compose`'s `tools`, offered only while Remote Control is on |
+| Under Remote Control, Claude shows a file both ways, or the wrong way for where you are | `prompt.submit`'s `e.origin.kind` (`bridge` from the app or claude.ai, `composer` from the terminal) adds one `context` line when it changes, while `SendUserFile` is offered (only under Remote Control). The session note can't switch: it is fixed at its first render |
 | Nothing is copied | `$.ui.copy` |
 | A setting in `/config` is gone | `userConfig` in `.claude-plugin/plugin.json` |
 | Pictures never show on one system | `$.session.info().platform` |
