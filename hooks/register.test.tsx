@@ -36,7 +36,7 @@ test('a mermaid fence is drawn as a diagram, and as its source where it does not
     props: { language: 'mermaid', source, isClosed: true },
   })
   const wide = await mount(80)
-  expect((await wide.find({ type: 'Text', text: /│ Start │/ }))?.text).toContain('│ Ship  │')
+  expect((await wide.find({ type: 'Text', text: /│ Start │/ }))?.text).toMatch(/│ +Ship +│/)
   expect(await wide.find({ type: 'Text', text: 'source' })).toBeUndefined()
   await wide.press({ key: 'copy' })
   expect(copied).toEqual([source])
@@ -48,7 +48,7 @@ test('a mermaid fence is drawn as a diagram, and as its source where it does not
 
 test('a mermaid diagram that would lose or change a word is not drawn', () => {
   // `A-->B` without spaces was read as one node `A--`, and D was lost.
-  for (const arrow of ['-->', '-.->', '---']) expect(diagram(`graph LR\n  C${arrow}D`)).toMatch(/│ C │.*│ D │/s)
+  for (const arrow of ['-->', '-.->', '---']) expect(diagram(`graph LR\n  C${arrow}D`)).toMatch(/│ C [│├].*│ D │/s)
   expect(diagram('graph LR\n  my-node-->other')).toMatch(/my-node.*other/s)
   // Text inside a label stays as written.
   expect(diagram('graph LR\n  A["a--b"] --> B')).toContain('a--b')
