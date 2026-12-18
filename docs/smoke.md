@@ -15,4 +15,4 @@ What the tests can't see: how it looks and reacts in a real terminal. Run these 
 | 9 | Paste three pictures | Three thumbnails in the order you pasted them | macOS |
 | 10 | Scroll up and down fast in a long session | The reply you were reading stays where it was | all |
 | 11 | Click a link to a picture, then press `o` | It opens in its own app | Windows, WSL |
-| 12 | Ask for a small mermaid flowchart and a pie, then one too wide for the window | The first two are drawn in box lines, the last shows its source; copy gives the source | all |
+| 12 | Ask for a small mermaid flowchart and a pie, then one too wide for the window; run `/preview` on a `.mmd` file | The first two are drawn in box lines, the last shows its source, the file opens as one diagram; copy gives the source | all |

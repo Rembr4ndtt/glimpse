@@ -1,17 +1,11 @@
 // Mermaid types beautiful-mermaid doesn't draw, drawn here as text: pie, gantt, timeline, mindmap, gitGraph, journey and
-// quadrantChart. Each reader is strict: a line it can't read whole makes the chart '' (the source shows), so no label,
+// quadrantChart; the rest are in more.ts. Each reader is strict: a line it can't read whole makes the chart '' (the source shows), so no label,
 // value or name is ever left out or changed. Input has no wide characters: the caller checks that first.
 
-const KIND = /^(pie|gantt|timeline|mindmap|gitGraph|journey|quadrantChart)\b/
-const unread = (): never => { throw new Error('unread') }
-// A <br> is a line break in mermaid; here a space.
-const clean = (s: string) => s.replace(/<br\s*\/?>/gi, ' ').replace(/\s+/g, ' ').trim()
-const unquote = (s: string) => clean(/^"(.*)"$/.exec(s)?.[1] ?? s)
-const pad = (s: string, n: number) => s + ' '.repeat(Math.max(0, n - s.length))
-const lpad = (s: string, n: number) => ' '.repeat(Math.max(0, n - s.length)) + s
-const longest = (a: string[]) => Math.max(0, ...a.map(s => s.length))
+import { bar, clean, exact, forest, keyword, longest, lpad, once, pad, unquote, unread, type Row, type Tree } from './chartkit'
+import { architecture, block, c4, kanban, packet, radar, requirementDiagram, sankey, treemap } from './more'
 
-type Row = { t: string, indent: number }
+const KIND = /^(?:(pie|gantt|timeline|mindmap|gitGraph|journey|quadrantChart|kanban|packet|requirementDiagram|block|architecture|sankey|radar|treemap)(?:-beta)?|(C4(?:Context|Container|Component|Dynamic|Deployment)))\b/
 
 // The drawing of `source`, '' when it is one of the seven types but can't be drawn whole, undefined for any other type.
 export function chart(source: string, room = 80): string | undefined {
@@ -30,7 +24,8 @@ export function chart(source: string, room = 80): string | undefined {
     else if (t && !t.startsWith('%%')) break
   }
   const head = all[i]?.trim() ?? ''
-  const kind = KIND.exec(head)?.[1]
+  const found = KIND.exec(head)
+  const kind = found?.[1] ?? (found?.[2] ? 'c4' : undefined)
   if (!kind) return undefined
   try {
     // Frontmatter and %%{init}%% directives carry a title or a theme this doesn't apply.
@@ -44,7 +39,7 @@ export function chart(source: string, room = 80): string | undefined {
       if (indent.includes('\t') && kind === 'mindmap') unread()
       rows.push({ t, indent: indent.length })
     }
-    const drawers = { pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart }
+    const drawers = { pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, c4, sankey, radar, treemap }
     const art = drawers[kind as keyof typeof drawers](head, rows, room)
     return art.split('\n').map(l => l.trimEnd()).join('\n')
   } catch {
@@ -52,11 +47,6 @@ export function chart(source: string, room = 80): string | undefined {
   }
 }
 
-const exact = (head: string, word: string) => { if (head !== word) unread() }
-const once = <T>(have: T | undefined, value: T) => { if (have !== undefined) unread(); return value }
-const keyword = (t: string, word: string) => new RegExp(`^${word}\\s+(.+)$`).exec(t)?.[1]
-
-const EIGHTHS = '▏▎▍▌▋▊▉'
 function pie(head: string, rows: Row[]) {
   let title = /^pie(?:\s+showData)?(?:\s+title\s+(.+))?$/.exec(head)?.[1] ?? (/^pie(?:\s+showData)?$/.test(head) ? undefined : unread())
   title = title === undefined ? undefined : clean(title)
@@ -75,9 +65,7 @@ function pie(head: string, rows: Row[]) {
   const pcts = slices.map(s => `${Math.round(s.n / total * 100)}%`), pctW = longest(pcts)
   const out = title === undefined ? [] : [title]
   slices.forEach((s, k) => {
-    const eighths = s.n > 0 ? Math.max(1, Math.round(s.n / max * W * 8)) : 0
-    const bar = '█'.repeat(Math.floor(eighths / 8)) + (eighths % 8 ? EIGHTHS[eighths % 8 - 1] : '')
-    out.push(`${pad(s.label, labelW)}  ${pad(bar, W)}  ${lpad(s.value, valueW)}  ${lpad(pcts[k]!, pctW)}`)
+    out.push(`${pad(s.label, labelW)}  ${pad(bar(s.n / max, W, s.n > 0), W)}  ${lpad(s.value, valueW)}  ${lpad(pcts[k]!, pctW)}`)
   })
   return out.join('\n')
 }
@@ -94,7 +82,7 @@ const date = (tok: string) => {
 const stamp = (t: number) => { const s = new Date(t).toISOString(); return s.slice(11, 16) === '00:00' ? s.slice(0, 10) : `${s.slice(0, 10)} ${s.slice(11, 16)}` }
 const DURATION = /^(\d+(?:\.\d+)?)([hdw])$/
 function gantt(head: string, rows: Row[], room: number) {
-  exact(head, 'gantt')
+  exact(head, /^gantt$/)
   let title: string | undefined, section = ''
   const tasks: Task[] = []
   for (const { t } of rows) {
@@ -163,7 +151,7 @@ function gantt(head: string, rows: Row[], room: number) {
 }
 
 function timeline(head: string, rows: Row[]) {
-  exact(head, 'timeline')
+  exact(head, /^timeline$/)
   const out: string[] = []
   let title: string | undefined, isOpen = false, periods = 0
   const flush = (events: string[]) => events.forEach((e, k) => out.push(`${k === events.length - 1 ? '└─' : '├─'} ${e}`))
@@ -190,10 +178,10 @@ function timeline(head: string, rows: Row[]) {
   return [...(title === undefined ? [] : [title]), ...out].join('\n')
 }
 
-type Node = { text: string, kids: Node[], indent: number }
+type Node = Tree & { kids: Node[], indent: number }
 const SHAPES: Record<string, string> = { '((': '))', '))': '((', '[': ']', '(': ')', ')': '(', '{{': '}}' }
 function mindmap(head: string, rows: Row[]) {
-  exact(head, 'mindmap')
+  exact(head, /^mindmap$/)
   const text = (t: string) => {
     const m = /^([\w-]*)(\(\(|\)\)|\[|\(|\)|\{\{)(.*?)(\)\)|\(\(|\]|\)|\(|\}\})$/.exec(t)
     if (!m) return /[()[\]{}]/.test(t) ? unread() : clean(t)
@@ -213,14 +201,7 @@ function mindmap(head: string, rows: Row[]) {
     stack.push(node)
   }
   if (!root) unread()
-  const out = [root!.text]
-  const walk = (n: Node, prefix: string) => n.kids.forEach((k, i) => {
-    const isLast = i === n.kids.length - 1
-    out.push(`${prefix}${isLast ? '└── ' : '├── '}${k.text}`)
-    walk(k, prefix + (isLast ? '    ' : '│   '))
-  })
-  walk(root!, '')
-  return out.join('\n')
+  return forest([root!])
 }
 
 type Event = { kind: 'start' | 'commit' | 'branch' | 'merge' | 'pick', col: number, other?: number, label: string }
@@ -319,7 +300,7 @@ function gitGraph(head: string, rows: Row[]) {
 }
 
 function journey(head: string, rows: Row[]) {
-  exact(head, 'journey')
+  exact(head, /^journey$/)
   let title: string | undefined, section = ''
   const tasks: { name: string, section: string, score: number, actors: string }[] = []
   for (const { t } of rows) {
@@ -347,7 +328,7 @@ function journey(head: string, rows: Row[]) {
 
 const STYLE = /^(?:(?:radius|color|stroke-color|stroke-width)\s*:\s*[#\w.]+\s*(?:,\s*)?)+$/
 function quadrantChart(head: string, rows: Row[]) {
-  exact(head, 'quadrantChart')
+  exact(head, /^quadrantChart$/)
   let title: string | undefined, x: string[] | undefined, y: string[] | undefined
   const quads: string[] = []
   const points: { name: string, x: string, y: string }[] = []

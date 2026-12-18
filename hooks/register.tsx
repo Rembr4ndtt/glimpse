@@ -53,6 +53,8 @@ const PICTURE = /\.(png|jpe?g|webp|gif|heic|tiff?|bmp)$/i
 const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
 const AUDIO = /\.(mp3|m4a|wav|aac|flac|ogg|opus|aiff?|caf)$/i
 const MARKDOWN = /\.(md|markdown)$/i
+// A whole file of one mermaid diagram: drawn as a fence of its own.
+const MERMAID = /\.(mmd|mermaid)$/i
 const PDF = /\.pdf$/i
 const MD_CHARS = 90_000
 const MD_READ = 400_000
@@ -1299,7 +1301,8 @@ export const register: Register = (on, options) => {
     const name = (f: string) => f.split('/').pop() ?? f
     const short = (f: string) => (name(f).length > 18 ? `${name(f).slice(0, 8)}…${name(f).slice(-8)}` : name(f))
     const ext = (name(path).split('.').pop() ?? '').toUpperCase()
-    const isMd = MARKDOWN.test(path)
+    const isMermaid = MERMAID.test(path)
+    const isMd = MARKDOWN.test(path) || isMermaid
     const canShow = (await hasDrawing($)) && (PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path))
     const isPdf = canShow && PDF.test(path)
     const isAudio = canShow && AUDIO.test(path)
@@ -1357,7 +1360,10 @@ export const register: Register = (on, options) => {
     const mdText = isMd ? await $.fs.read(path, { length: MD_READ }).catch(() => undefined) : undefined
     // A read that filled its whole length stopped before the file's end.
     const isCut = mdText !== undefined && (mdText.length > MD_CHARS || new TextEncoder().encode(mdText).length >= MD_READ)
-    const md = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    const cut = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    // The file as the one fence of a page, longer than any run of backticks in it, so Claude Code draws it as code where it can't be a diagram.
+    const mark = '`'.repeat(Math.max(3, ...(cut?.match(/`+/g) ?? []).map(r => r.length + 1)))
+    const md = cut !== undefined && isMermaid ? `${mark}mermaid\n${cut.replace(/\n+$/, '')}\n${mark}` : cut
     const close = (at: number) => update($, preview, q => {
       const tabs = q.tabs.filter((_, i) => i !== at)
       return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
