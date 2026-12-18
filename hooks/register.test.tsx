@@ -84,8 +84,8 @@ test('a mermaid diagram that would lose or change a word is not drawn', () => {
   // It counts every character as one cell, so a wider or zero-width one pushes its box out of line; accents are fine.
   for (const label of ['日本語 ラベル', 'Deploy 🚀', '한국어', 'ｆｕｌｌ', 'Flag 🇮🇩', 'Cafe\u0301']) expect(diagram(`graph LR\n  A["${label}"] --> B`)).toBe('')
   expect(diagram('graph LR\n  A["Café über"] --> B')).toContain('Café über')
-  // Kinds it can't draw throw, and so does nonsense.
-  for (const text of ['pie\n  "a": 1', 'gantt\n  title x', 'not a diagram']) expect(diagram(text)).toBe('')
+  // Kinds it can't draw throw, and so does nonsense. (pie and gantt are drawn by charts.ts: see charts.test.tsx.)
+  for (const text of ['sankey-beta\n  a,b,1', 'not a diagram']) expect(diagram(text)).toBe('')
 })
 
 test('an image line is drawn inline and local links become file links', async () => {
