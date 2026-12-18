@@ -73,6 +73,8 @@ You don't have to ask for it. pretty-chat adds a short note to Claude's instruct
 
 Each block gets a frame, its language on top and a copy icon beside the first line. One click copies the code and nothing else.
 
+A `mermaid` block is drawn as a diagram in box lines. Where it would not fit, or would lose a word, you see its source instead. Copy still copies the source.
+
 ![Clicking the copy icon of a code block; it turns into a check mark](docs/code.gif)
 
 ### Thumbnails of the pictures you paste
@@ -213,6 +215,8 @@ To try a change, start `claude --plugin-dir .` in your copy of this repository. 
 ## Credits
 
 Ideas and direction by [Rembr4ndtt](https://github.com/Rembr4ndtt). Code by [Claude](https://claude.com/claude-code), in Claude Code.
+
+Mermaid diagrams are drawn by the text renderer of [beautiful-mermaid](https://github.com/lukilabs/beautiful-mermaid) (MIT, Craft Docs), kept in `hooks/vendor/mermaid-ascii.js`.
 
 ## License
 

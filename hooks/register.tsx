@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
+import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
 import type { Pasted, Preview } from '../types'
@@ -701,19 +702,48 @@ async function openPreview($: EngineInterface, path: string) {
   await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
 }
 
+// A ```mermaid fence drawn in box-drawing lines by beautiful-mermaid; '' where it can't be drawn whole.
+// Words of the source that are syntax, not text in the drawing.
+const SYNTAX = /^(graph|flowchart|subgraph|end|direction|TB|TD|BT|RL|LR|stateDiagram|v2|state|sequenceDiagram|participant|actor|as|Note|note|over|left|right|of|loop|alt|else|opt|par|and|rect|activate|deactivate|autonumber|classDiagram|class|erDiagram)$/
+const WORD = /[\p{L}\p{N}_]+/gu
+// shortcut: kept for the session, a few hundred bytes a diagram; cap it if sessions hold thousands.
+const diagrams = new Map<string, string>()
+export function diagram(source: string) {
+  let art = diagrams.get(source)
+  if (art !== undefined) return art
+  try {
+    // Its parser reads `A-->B` as one node `A--` and drops B: a space before the arrow, outside any label, keeps them apart.
+    const spaced = source.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
+    art = renderMermaidASCII(spaced, { colorMode: 'none', paddingY: 1 }).split('\n').map(l => l.trimEnd()).join('\n')
+    // It drops other things it can't read without a fault, so each word of the source must be in the drawing. Not drawn
+    // as written: the header, styling lines, tags, ids that have a label and aliases.
+    const body = source.split('\n').slice(1).filter(l => !/^\s*(%%|style|classDef|class |linkStyle|click)/.test(l)).join('\n').replace(/<[^>]*>|:::\w+/g, ' ')
+    const named = new Set([...(body.match(/\w+(?:-\w+)*(?=\s*(\[|\(|\{|>[^>]))/g) ?? []), ...[...body.matchAll(/\b(?:participant|actor)\s+(\S+)\s+as\b/g)].map(m => m[1]!)])
+    const drawn = new Set(art.match(WORD))
+    if (body.replace(/\w+(?:-\w+)*/g, w => (named.has(w) ? ' ' : w)).match(WORD)?.some(w => !SYNTAX.test(w) && !drawn.has(w))) art = ''
+  } catch {
+    art = ''
+  }
+  diagrams.set(source, art)
+  return art
+}
+
 // Code in a frame as wide as its longest line: the language on the top line, the copy icon on the right line beside the
 // first row of code. Neither takes room from the code. A press puts the code alone on the clipboard.
 // Both are moved onto the line with a negative margin, not position: absolute: an absolute Box half scrolled out of view
 // sticks to the top row of the screen and covers what is there. What comes later is drawn on top, hence column-reverse.
-function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, source: string, language: string | undefined, key: string, id: string, isDone: boolean, code: JSX.Element, icon: string) {
+function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, source: string, language: string | undefined, key: string, id: string, isDone: boolean, code: JSX.Element, icon: string, room: number) {
   const { Box, Button, Text } = ui
+  // A diagram where it fits: the frame and the copy icon take 7 columns.
+  const art = language?.toLowerCase() === 'mermaid' ? diagram(source) : ''
+  const isDrawn = !!art && Math.max(...art.split('\n').map(l => l.length)) + 7 <= room
   return (
     <Box key={`${key}-row`} flexDirection="column-reverse" alignSelf="flex-start">
       <Box flexDirection="row">
         <Box borderStyle="round" borderColor={C.frame} paddingX={2} paddingY={1} flexDirection="column">
           {/* Room for the language over tiny code; the engine refuses minWidth on a Box that holds its own drawing. */}
           {language && <Box width={language.length} height={0} />}
-          {code}
+          {isDrawn ? <Text>{art}</Text> : code}
         </Box>
         {/* A space each side pads the box the pointer highlights, and gives the wide glyph its second cell. */}
         <Box marginTop={2} marginLeft={-2} flexShrink={0} width={3}>
@@ -763,7 +793,7 @@ function page($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve'
     if (p.kind === 'fence') {
       const m = /^[`~]+\s*(\S*)[^\n]*\n([\s\S]*?)\n?[`~]+$/.exec(p.text)
       const id = `md-code-${i}`
-      return framed($, ui, surface, m?.[2] ?? p.text, m?.[1] || undefined, id, id, done === id, <Markdown text={p.text} />, icon)
+      return framed($, ui, surface, m?.[2] ?? p.text, m?.[1] || undefined, id, id, done === id, <Markdown text={p.text} />, icon, room)
     }
     if (p.kind === 'check') return (
       <Box flexDirection="row" marginLeft={p.indent}>
@@ -931,7 +961,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     const source = m?.[2] ?? text
     const id = `${e.requestId}:${key}`
     // Markdown, not Code: it is the renderer of Claude Code's own replies, so the highlighting is the same.
-    return framed($, ui, e.surface, source, m?.[1] || undefined, key, id, done === id, <Markdown text={text} />, icon)
+    return framed($, ui, e.surface, source, m?.[1] || undefined, key, id, done === id, <Markdown text={text} />, icon, (e.viewport?.columns ?? 80) - 2)
   }
   const line = (s: Span[]) => (
     <Text>
@@ -1191,7 +1221,7 @@ export const register: Register = (on, options) => {
     if (e.surface !== 'terminal' || !e.props.isClosed) return next(e)
     const block = await next(e)
     const id = `${e.requestId}:copy`
-    return framed($, $.ui.resolve(e), e.surface, e.props.source, e.props.language || undefined, 'copy', id, (await read($, copied)) === id, block, await copyIcon($))
+    return framed($, $.ui.resolve(e), e.surface, e.props.source, e.props.language || undefined, 'copy', id, (await read($, copied)) === id, block, await copyIcon($), (e.viewport?.columns ?? 80) - 2)
   })
 
   // Pictures make a reply taller, and the transcript jumps when a row changes height on screen: these are ours from their
