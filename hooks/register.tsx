@@ -1298,7 +1298,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
             </Button>
           </Box>
         </Box>
-        <Box key={`name-${i}-row`} marginLeft={-1} width={columns + 3}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
+        <Box key={`name-${i}-row`} width={columns + 2}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
       </Box>
     )
   }

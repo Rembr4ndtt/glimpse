@@ -641,7 +641,7 @@ test('reply pictures are small thumbnails side by side; a click enlarges one, it
   on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
   // The test has no engine to draw the row again when its state changes, so each look mounts it anew.
   const mount = () => $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'u1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    plugin: 'jendela', component: 'AssistantMessage', requestId: 'u1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![A](/a/one.png)\n\n![B](/a/two.png)', isFirstOfReply: true },
   } as never)
   let ui = await mount()

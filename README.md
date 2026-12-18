@@ -66,11 +66,11 @@ Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpe
 
 ### Pictures right in the reply
 
-A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work; an SVG is drawn as large as its place, whatever size it says. Video shows a still frame, audio a waveform with a play button. Click any of them to open it larger beside the chat.
+A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work; an SVG is drawn as large as its place, whatever size it says. A picture is a small framed thumbnail, the size of Claude Code's own, and several stand side by side; click one to show it twice as large, click again to shrink it. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
 
 When Claude read the picture earlier in the same answer, Claude Code may already show it under the Read row. Then the reply holds a link to it instead of a second copy.
 
-![Claude answers with a chart drawn in the reply; a click opens it larger beside the chat](docs/inline.gif)
+![Claude answers with a chart drawn in the reply; its file name opens it beside the chat](docs/inline.gif)
 
 You don't have to ask for it. jendela adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
 
