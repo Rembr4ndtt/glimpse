@@ -199,18 +199,21 @@ const macRoot = async ($: EngineInterface) => {
   return `${base.replace(/\/$/, '')}/pretty-chat`
 }
 let tempDir: Promise<string> | undefined
-function temp($: EngineInterface) {
-  return (tempDir ??= (async () => {
+async function temp($: EngineInterface) {
+  const dir = await (tempDir ??= (async () => {
     if (!(await isMac($))) {
       const dir = await output($, ['mktemp', '-d', '/tmp/pretty-chat-XXXXXXXXXX'])
       if (!dir) throw new Error('no temp folder of your own')
       return dir
     }
     const pid = await output($, ['sh', '-c', 'echo $PPID'])
-    const dir = `${await macRoot($)}/${/^\d+$/.test(pid) ? pid : 'shared'}`
-    await $.process.run(['mkdir', '-p', '-m', '700', dir])
-    return dir
+    return `${await macRoot($)}/${/^\d+$/.test(pid) ? pid : 'shared'}`
   })())
+  // Checked before every write: once it is gone (a sweep, the system's cleaner), sips --out writes a file in its place and
+  // every later picture fails. Only a folder of this account's that is no link is kept; a file there is a past write's.
+  const made = await $.process.run(['sh', '-c', '[ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || { rm -f "$1" && mkdir -p "${1%/*}" && mkdir -m 700 "$1"; }', 'sh', dir])
+  if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'no temp folder of your own')
+  return dir
 }
 // On macOS: removes the folders of processes that are gone, as after a crash, and what older versions left loose.
 async function sweep($: EngineInterface) {
@@ -1185,7 +1188,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
 }
 
 // What Claude is told, so a file it wants seen can be seen: without it, it leaves a bare path. Where no picture is drawn,
-// every file is a link. The text never changes within a session, which keeps the prompt cache.
+// every file is a link. The text changes only with Remote Control (`sending`), which keeps the prompt cache.
 export const showing = (hasPictures: boolean) => `# Showing files
 
 The person reads your replies in a terminal that opens local files. A file you read is shown only to you. So when you made a file for them, or they asked to see one, put it in the reply${hasPictures ? `:
@@ -1194,6 +1197,9 @@ The person reads your replies in a terminal that opens local files. A file you r
 - PDF, Markdown and any other file: [name](/full/path). One click opens it beside the chat.` : ' as [name](/full/path). One click opens it beside the chat.'}
 
 Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
+export const sending = `# Showing files
+
+Remote Control is on, so the person may be reading your replies in the Claude app or on claude.ai, where a path in a reply opens nothing. A file you read is shown only to you. So when you made a file for them, or they asked to see one, send it with SendUserFile, and leave its path out of the reply. In an answer about files, such as what a folder holds, write plain names.`
 
 export const register: Register = (on, options) => {
   C = PALETTES[String(options.palette)] ?? PALETTES.theme!
@@ -1201,9 +1207,11 @@ export const register: Register = (on, options) => {
     on('prompt.compose', async ($, e, next) => {
       const { sections } = await next(e)
       if (!e.surfaces.includes('terminal')) return { sections }
-      // The note stays as it is for the whole session, so it waits for the answer.
+      // A claude.ai viewer adds no surface; Claude Code offers SendUserFile only while Remote Control is on (2.1.352).
+      // The note changes only when Remote Control is turned on or off, so it waits for the ffmpeg answer.
       await findFfmpeg($).catch(() => undefined)
-      return { sections: [...sections, { id: 'pretty-chat:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
+      const text = e.tools.includes('SendUserFile') ? sending : showing(await hasDrawing($))
+      return { sections: [...sections, { id: 'pretty-chat:showing-files', text, scope: 'session' as const }] }
     })
   }
   on('prompt.edit', async ($, e, next) => {
@@ -1298,7 +1306,7 @@ export const register: Register = (on, options) => {
     ownPastes.clear()
     // On macOS a plugin loaded anew takes the folder over.
     const goesOn = e.reason === 'clear' || e.reason === 'resume' || (e.reason === 'unload' && (await isMac($)))
-    if (!goesOn && tempDir) await temp($).then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
+    if (!goesOn && tempDir) await tempDir.then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
     else if (files.length) await $.process.run(['rm', '-f', ...files]).catch(() => undefined)
     return next(e)
   })

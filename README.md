@@ -174,7 +174,7 @@ Run `/config` and set pretty-chat's **Palette**:
 ## What it reads and runs
 
 - **Nothing is sent over the network.**
-- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. You can read it in [`register.tsx`](hooks/register.tsx) (`showing`) and turn it off in `/config`.
+- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, the note asks Claude to send files with SendUserFile instead, since the Claude app and claude.ai can't open a path on your computer. You can read it in [`register.tsx`](hooks/register.tsx) (`showing`) and turn it off in `/config`.
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, pretty-chat reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.

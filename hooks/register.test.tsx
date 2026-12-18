@@ -370,6 +370,46 @@ test('Claude is told how to show a file, last and only where a terminal draws', 
   expect(showing(false)).not.toContain('![')
 })
 
+test('under Remote Control Claude sends files with SendUserFile, since claude.ai and the app open no local path', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('prompt.compose', () => ({ sections: [] }))
+  // Measured on 2.1.352: a claude.ai viewer adds no surface, and Claude Code offers SendUserFile only while Remote Control is on.
+  const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: ['Read', 'SendUserFile'], outputStyle: null, traits: [] })
+  expect(told.sections.map(s => s.id)).toEqual(['pretty-chat:showing-files'])
+  const text = told.sections[0]!.text
+  expect(text).toContain('SendUserFile')
+  expect(text).not.toContain('](/')
+})
+
+test('a picture is written only into a temp folder that was made again if it went missing', async ($, on) => {
+  const ran: string[][] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const stdout = e.argv[0] === 'printenv' ? '/T/' : e.argv.join(' ').includes('PPID') ? '4242' : 'pixelWidth: 1600\npixelHeight: 900'
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  for (const name of ['one', 'two']) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: name, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: `![Shot](/a/${name}.jpg)`, isFirstOfReply: true },
+    } as never)
+    await ui.unmount()
+  }
+  // Into a missing folder, sips --out writes a file in its place, and every later picture fails with "not a directory".
+  const writes = ran.flatMap((c, at) => (c.includes('--out') ? [at] : []))
+  expect(writes.length).toBe(2)
+  writes.forEach((at, i) => {
+    const dir = ran[at]!.at(-1)!.replace(/\/[^/]+$/, '')
+    const before = ran.slice(i ? writes[i - 1]! + 1 : 0, at)
+    expect(before.some(c => /mkdir.* 700 /.test(c.join(' ') + ' ') && c.includes(dir))).toBe(true)
+  })
+})
+
 test('a Markdown file is cut into what the preview draws, its wrapped lines joined', () => {
   const kinds = (md: string) => pieces(md).map(p => p.kind)
   expect(kinds('# A `b`\n\none\ntwo\n- x\n  y\n\n| a | b |\n|---|:-:|\n| 1 | 2 \\| 3 |\n\n```ts\n# no\n```\n- [x] done\n- [ ] not\n  yet\n***'))
