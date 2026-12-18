@@ -42,8 +42,31 @@ test('a mermaid fence is drawn as a diagram, and as its source where it does not
   expect(copied).toEqual([source])
   await wide.unmount()
   const narrow = await mount(16)
-  expect(await narrow.find({ type: 'Text', text: 'source' })).toBeDefined()
+  // Claude Code doesn't highlight mermaid, so the source is drawn plain.
+  expect((await narrow.find({ type: 'Text', text: source }))?.text).toBe(source)
   await narrow.unmount()
+})
+
+test('code in a language Claude Code does not highlight has no second language line under the label', async ($, on) => {
+  on('clock.sleep', () => ({ value: undefined }))
+  // Claude Code's own block, which puts a line with the language over code it can't highlight.
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own block</Text> })
+  const source = 'graph LR\n  A --> B --> C --> D'
+  const mount = (language: string) => $.ui.mount({
+    plugin: 'pretty-chat', component: 'CodeBlock', requestId: `l-${language}`, surface: 'terminal', viewport: { columns: 16, rows: 40 },
+    props: { language, source, isClosed: true },
+  })
+  for (const language of ['mermaid', 'vue', 'csv', 'foo']) {
+    const ui = await mount(language)
+    expect((await ui.find({ type: 'Text', text: source }))?.text).toBe(source)
+    expect(await ui.find({ type: 'Text', text: 'own block' })).toBeUndefined()
+    await ui.unmount()
+  }
+  for (const language of ['python', 'ts', 'diff', 'toml', '']) {
+    const ui = await mount(language)
+    expect(await ui.find({ type: 'Text', text: 'own block' })).toBeDefined()
+    await ui.unmount()
+  }
 })
 
 test('a mermaid diagram that would lose or change a word is not drawn', () => {
