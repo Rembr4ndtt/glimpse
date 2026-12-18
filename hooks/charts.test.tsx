@@ -145,7 +145,7 @@ test('a block diagram is drawn as boxes in columns', () => {
 
 test('an architecture diagram is drawn as groups, services and edges', () => {
   const art = diagram('architecture-beta\n  group api(cloud)[API]\n  service db(database)[Database] in api\n  service server(server)[Server] in api\n  service gw(internet)[Gateway]\n  junction j\n  db:L -- R:server\n  server:R --> L:gw\n  gw:T <-- B:j')
-  has(art, '▣ API', '├── • Database', '└── • Server', '• Gateway', '◦ j', 'Database ─── Server', 'Server ──► Gateway', 'Gateway ◄── j')
+  has(art, '■ API', '├── • Database', '└── • Server', '• Gateway', '◦ j', 'Database ─── Server', 'Server ──► Gateway', 'Gateway ◄── j')
   falls('architecture-beta\n  service a(x)[A]\n  a:L -- R:z', 'architecture-beta\n  service a(x)[A] in nope', 'architecture-beta\n  service a(x)[]', 'architecture-beta\n  service a(x)[A]\n  service b(x)[B]\n  a:R -[t]- L:b', 'architecture-beta')
 })
 

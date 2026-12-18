@@ -152,8 +152,8 @@ function architecture(head: string, rows: Row[]) {
       const parent = d[4] === undefined ? undefined : nodes.get(d[4]) ?? unread()
       const label = d[3] === undefined ? d[2]! : clean(d[3])
       if (!label) unread()
-      const node: Place = { id: d[2]!, text: d[1] === 'group' ? `▣ ${label}` : d[1] === 'junction' ? `◦ ${label}` : `• ${label}`, kids: [] }
-      if (parent && !parent.text.startsWith('▣')) unread()
+      const node: Place = { id: d[2]!, text: d[1] === 'group' ? `■ ${label}` : d[1] === 'junction' ? `◦ ${label}` : `• ${label}`, kids: [] }
+      if (parent && !parent.text.startsWith('■')) unread()
       nodes.set(d[2]!, node)
       ;(parent?.kids ?? roots).push(node)
       continue
