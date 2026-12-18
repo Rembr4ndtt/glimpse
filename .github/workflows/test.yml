@@ -4,7 +4,7 @@ on:
   pull_request:
   push:
     branches: [main]
-  # Once a day on main, against the newest Claude Code, so an update that breaks pretty-chat is seen before users report it.
+  # Once a day on main, against the newest Claude Code, so an update that breaks jendela is seen before users report it.
   # A failed scheduled run is reported by GitHub's own notification.
   schedule:
     - cron: '17 6 * * *'
@@ -38,7 +38,7 @@ jobs:
         with:
           persist-credentials: false
 
-      # The latest version, as it is the one pretty-chat supports
+      # The latest version, as it is the one jendela supports
       - name: Install Claude Code
         run: |
           npm install --global --no-fund --no-audit @anthropic-ai/claude-code@latest

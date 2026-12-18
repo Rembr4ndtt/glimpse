@@ -1,6 +1,8 @@
-<h1 align="center">pretty-chat</h1>
+<h1 align="center">jendela</h1>
 
 <p align="center"><em>See the code, pictures and files Claude talks about, right beside the chat.</em></p>
+
+<p align="center"><sub>jendela was called pretty-chat before.</sub></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-89b4fa?style=flat-square" alt="MIT license"></a>
@@ -24,7 +26,7 @@ You've spent an hour on a write-up with Claude. You brainstormed. You sent it of
 
 You did all that thinking, and now you're doing the fetching too. Charts are the same errand. So are PDFs. And the screenshot you just pasted? That's `[Image #1]`.
 
-The annoying part of a terminal is everything that isn't plain text. pretty-chat takes care of that part. Click the report and it opens beside the chat. Charts appear in the reply, and you can see what you paste. You never have to leave.
+The annoying part of a terminal is everything that isn't plain text. jendela takes care of that part. Click the report and it opens beside the chat. Charts appear in the reply, and you can see what you paste. You never have to leave.
 
 ![A short tour: a Markdown plan and a PDF open beside the chat, a chart is drawn in the reply, a code block is copied, and three pasted pictures show above the prompt](docs/tour.gif)
 
@@ -33,7 +35,7 @@ The annoying part of a terminal is everything that isn't plain text. pretty-chat
 In a Claude Code terminal session:
 
 ```
-/plugin install pretty-chat --marketplace Rembr4ndtt/pretty-chat
+/plugin install jendela --marketplace Rembr4ndtt/jendela
 ```
 
 Answer `y` to add the marketplace, then pick a scope. On macOS, two previews need a Homebrew package:
@@ -60,7 +62,7 @@ Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpe
 
 **The same reply, before and after.**
 
-![The same reply in plain Claude Code and with pretty-chat: the chart is drawn and the code blocks are framed](docs/compare.png)
+![The same reply in plain Claude Code and with jendela: the chart is drawn and the code blocks are framed](docs/compare.png)
 
 ### Pictures right in the reply
 
@@ -70,13 +72,13 @@ When Claude read the picture earlier in the same answer, Claude Code may already
 
 ![Claude answers with a chart drawn in the reply; a click opens it larger beside the chat](docs/inline.gif)
 
-You don't have to ask for it. pretty-chat adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
+You don't have to ask for it. jendela adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
 
 ### Code blocks you can copy
 
 Each block gets a frame, its language on top and a copy icon beside the first line. One click copies the code and nothing else.
 
-A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by pretty-chat itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line pretty-chat can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram.
+A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by jendela itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line jendela can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram.
 
 ![Clicking the copy icon of a code block; it turns into a check mark](docs/code.gif)
 
@@ -84,7 +86,7 @@ A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, stat
 
 Paste or drop several pictures and check them before you send. Click one to see it large; `Shift+C` copies it.
 
-Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. pretty-chat leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen.
+Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. jendela leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen.
 
 ![Three pasted pictures show as thumbnails; one is opened large and copied](docs/thumbnails.gif)
 
@@ -153,7 +155,7 @@ Claude Code draws no pictures in Windows Terminal, so the features that need the
 <details>
 <summary><strong>How it looks in Windows Terminal</strong></summary>
 
-![pretty-chat in Windows Terminal](docs/windows.png)
+![jendela in Windows Terminal](docs/windows.png)
 
 </details>
 
@@ -169,11 +171,11 @@ Pictures need a terminal that can draw them:
 
 **Known limit:** in a session where almost every reply holds a picture, a fast scroll can jump now and then.
 
-pretty-chat is tested on **Claude Code 2.1.352** on macOS, Windows and WSL, and on 2.1.351 on Linux. Older versions may lack the plugin API it uses.
+jendela is tested on **Claude Code 2.1.352** on macOS, Windows and WSL, and on 2.1.351 on Linux. Older versions may lack the plugin API it uses.
 
 ## Colors
 
-Run `/config` and set pretty-chat's **Palette**:
+Run `/config` and set jendela's **Palette**:
 
 - `theme` (the default) follows your Claude Code theme, light or dark.
 - `catppuccin` gives pink bold text and green inline code, tuned for dark terminals.
@@ -182,9 +184,9 @@ Run `/config` and set pretty-chat's **Palette**:
 
 - **Nothing is sent over the network.**
 - **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, the note asks Claude to send files with SendUserFile instead, since the Claude app and claude.ai can't open a path on your computer. You can read it in [`register.tsx`](hooks/register.tsx) (`showing`) and turn it off in `/config`.
-- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, pretty-chat reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
+- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, jendela reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
-- **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where pretty-chat shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
+- **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where jendela shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached.
 - **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `rsvg-convert`, if installed, draws SVG files, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs, and inside tmux `tmux` says which terminal is attached.
@@ -196,7 +198,7 @@ Run `/config` and set pretty-chat's **Palette**:
 - **A picture stays empty or shows only its name:** the file may have moved, or your terminal can't draw pictures. Run `/preview <path>`, then press `o` to open it in its own app.
 - **"poppler is missing":** run `brew install poppler`, or `sudo apt install poppler-utils` on Linux.
 - **The copy icon is an empty box:** your terminal font has no icons. Ghostty and kitty include them; elsewhere, use a [Nerd Font](https://www.nerdfonts.com).
-- **A thumbnail shows the wrong picture:** Claude Code doesn't tell plugins which file was pasted, so pretty-chat looks it up. Pasting from a menu with the mouse can fool it. Claude still gets the right picture.
+- **A thumbnail shows the wrong picture:** Claude Code doesn't tell plugins which file was pasted, so jendela looks it up. Pasting from a menu with the mouse can fool it. Claude still gets the right picture.
 - **A long Markdown file is cut:** the preview stops at 90,000 characters. Press `o` to open the whole file.
 
 ## Update or uninstall
@@ -205,17 +207,17 @@ Run these in your shell, then restart Claude Code:
 
 ```bash
 # update
-claude plugin marketplace update pretty-chat
-claude plugin update pretty-chat@pretty-chat
+claude plugin marketplace update jendela
+claude plugin update jendela@jendela
 
 # uninstall
-claude plugin uninstall pretty-chat
-claude plugin marketplace remove pretty-chat
+claude plugin uninstall jendela
+claude plugin marketplace remove jendela
 ```
 
 ## Contributing
 
-Bug fixes are welcome as pull requests. For a feature, open an issue first. pretty-chat only makes what is already in the chat easier to see or open, and it never uses the network. If you used AI, say which.
+Bug fixes are welcome as pull requests. For a feature, open an issue first. jendela only makes what is already in the chat easier to see or open, and it never uses the network. If you used AI, say which.
 
 To try a change, start `claude --plugin-dir .` in your copy of this repository. `claude plugin test` runs the tests, and [docs/smoke.md](docs/smoke.md) lists what to check by hand.
 

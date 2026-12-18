@@ -1,12 +1,12 @@
 {
-  "name": "pretty-chat",
-  "description": "pretty-chat, a Claude Code mod for the terminal",
+  "name": "jendela",
+  "description": "jendela, a Claude Code mod for the terminal",
   "owner": {
     "name": "Rembr4ndtt"
   },
   "plugins": [
     {
-      "name": "pretty-chat",
+      "name": "jendela",
       "source": {
         "source": "url",
         "url": "https://github.com/Rembr4ndtt/pretty-chat.git",

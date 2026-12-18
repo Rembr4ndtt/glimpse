@@ -6,9 +6,9 @@ Only the latest version gets fixes, so update first and check that it still happ
 
 ## What counts
 
-pretty-chat treats the text of a reply as untrusted, since it can quote a web page or a file someone else wrote. These are vulnerabilities:
+jendela treats the text of a reply as untrusted, since it can quote a web page or a file someone else wrote. These are vulnerabilities:
 
-- a reply, or a file you open, makes pretty-chat run a command, or write or delete a file outside its own temp folder
+- a reply, or a file you open, makes jendela run a command, or write or delete a file outside its own temp folder
 - anything is sent over the network
 - another account on the computer can read your pasted pictures
 

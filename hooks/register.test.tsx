@@ -17,7 +17,7 @@ test('the copy icon puts the code alone on the clipboard', async ($, on) => {
   on('clock.sleep', () => ({ value: undefined }))
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>code</Text> })
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'CodeBlock', requestId: 'b1', surface: 'terminal',
+    plugin: 'jendela', component: 'CodeBlock', requestId: 'b1', surface: 'terminal',
     props: { language: 'bash', source: 'ls -la', isClosed: true },
   })
   await ui.press({ key: 'copy' })
@@ -32,7 +32,7 @@ test('a mermaid fence is drawn as a diagram, and as its source where it does not
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>source</Text> })
   const source = 'graph TD\n  A[Start] --> B[Ship]'
   const mount = (columns: number) => $.ui.mount({
-    plugin: 'pretty-chat', component: 'CodeBlock', requestId: `m${columns}`, surface: 'terminal', viewport: { columns, rows: 40 },
+    plugin: 'jendela', component: 'CodeBlock', requestId: `m${columns}`, surface: 'terminal', viewport: { columns, rows: 40 },
     props: { language: 'mermaid', source, isClosed: true },
   })
   const wide = await mount(80)
@@ -53,7 +53,7 @@ test('code in a language Claude Code does not highlight has no second language l
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own block</Text> })
   const source = 'graph LR\n  A --> B --> C --> D'
   const mount = (language: string) => $.ui.mount({
-    plugin: 'pretty-chat', component: 'CodeBlock', requestId: `l-${language}`, surface: 'terminal', viewport: { columns: 16, rows: 40 },
+    plugin: 'jendela', component: 'CodeBlock', requestId: `l-${language}`, surface: 'terminal', viewport: { columns: 16, rows: 40 },
     props: { language, source, isClosed: true },
   })
   for (const language of ['mermaid', 'vue', 'csv', 'foo']) {
@@ -95,7 +95,7 @@ test('a .mmd or .mermaid file is drawn as one diagram in the preview pane, and a
     : { value: { value: undefined, version: 0 } }))
   on('fs.read', () => ({ value: text }))
   const mount = () => $.ui.mount({
-    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    plugin: 'jendela', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   const drawn = await mount()
@@ -129,7 +129,7 @@ test('an md tab is drawn as Markdown in the preview pane', async ($, on) => {
     : { value: { value: undefined, version: 0 } }))
   on('fs.read', () => ({ value: '# Judul\n\n[gambar](/a/b.png)' }))
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    plugin: 'jendela', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe('[gambar](file:///a/b.png)')
@@ -143,7 +143,7 @@ test('pictures in the draft are drawn above the prompt, one per image', async ($
     : { value: { value: undefined, version: 0 } }))
   on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: 'pixelWidth: 100\npixelHeight: 100', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=' } }))
-  const ui = await $.ui.mount({ plugin: 'pretty-chat', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
+  const ui = await $.ui.mount({ plugin: 'jendela', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
   expect((await ui.find({ type: 'Text', text: /#1/ }))?.text).toBe('#1')
   expect((await ui.find({ type: 'Text', text: /#2/ }))?.text).toBe('#2')
   await ui.unmount()
@@ -165,7 +165,7 @@ test('a long md is cut below the drawing cap, with a note', async ($, on) => {
     : { value: { value: undefined, version: 0 } }))
   on('fs.read', () => ({ value: 'x'.repeat(150_000) }))
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    plugin: 'jendela', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   const text = String((await ui.find({ type: 'Markdown' }))?.props?.text)
@@ -180,7 +180,7 @@ test('a PDF without poppler says how to get it', async ($, on) => {
     : { value: { value: undefined, version: 0 } }))
   on('process.run', () => { throw new Error('spawn pdfinfo ENOENT') })
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    plugin: 'jendela', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   expect((await ui.find({ type: 'Text', text: /Cannot read/ }))?.text).toContain('brew install poppler')
@@ -193,7 +193,7 @@ test('the strip shows at most 8 tiles and counts the rest', async ($, on) => {
     ? { value: { value: list, version: 1 } }
     : { value: { value: undefined, version: 0 } }))
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
-  const ui = await $.ui.mount({ plugin: 'pretty-chat', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
+  const ui = await $.ui.mount({ plugin: 'jendela', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
   expect((await ui.find({ type: 'Text', text: /more/ }))?.text).toBe('+3 more')
   expect(await ui.find({ type: 'Text', text: /^#9$/ })).toBeUndefined()
   await ui.unmount()
@@ -227,7 +227,7 @@ test('a picture passing by in a scroll keeps its place, without being converted'
   // The first 24 bytes of a 1000 × 1000 PNG.
   on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    plugin: 'jendela', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
   } as never)
   expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ source: { width: 1, height: 1 }, columns: 43, rows: 20 })
@@ -252,14 +252,14 @@ test('an SVG is drawn as a picture as large as its place, whatever size it says,
   for (let i = 0; i < 200; i++) await Promise.resolve()
   for (const isFullscreen of [true, false]) {
     const ui = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `s${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
+      plugin: 'jendela', component: 'AssistantMessage', requestId: `s${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
       props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
     } as never)
     expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 56, rows: 13 })
     await ui.unmount()
   }
   const pane = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    plugin: 'jendela', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
@@ -278,20 +278,20 @@ test('on Linux an SVG is drawn with rsvg-convert, and stays a link where it is m
   on('clock.sleep', () => new Promise(() => {}) as never)
   on('process.run', (_, e) => {
     ran.push([...e.argv])
-    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/pretty-chat-x7Kq' : 'width=240\nheight=120', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/jendela-x7Kq' : 'width=240\nheight=120', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
   on('fs.read', () => ({ value: { base64: '' } }) as never)
   for (hasRsvg of [false, true]) {
     const ui = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `r${hasRsvg}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      plugin: 'jendela', component: 'AssistantMessage', requestId: `r${hasRsvg}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
       props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
     } as never)
     expect(!!(await ui.find({ type: 'Image' }))).toBe(hasRsvg)
     if (!hasRsvg) expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe('[Logo](file:///a/logo.svg)')
     await ui.unmount()
     const pane = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+      plugin: 'jendela', component: 'Pane', requestId: 'preview', surface: 'terminal',
       props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
     })
     expect(!!(await pane.find({ type: 'Image' }))).toBe(hasRsvg)
@@ -315,14 +315,14 @@ test('on Linux without rsvg-convert, ffmpeg draws an SVG that states its size; o
   on('clock.sleep', () => new Promise(() => {}) as never)
   on('process.run', (_, e) => {
     ran.push([...e.argv])
-    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/pretty-chat-x7Kq' : 'width=240\nheight=180', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/jendela-x7Kq' : 'width=240\nheight=180', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
   // On Windows the engine hands fs.read the path as C:\a\sized.svg.
   on('fs.read', (_, e) => ({ value: e.as === 'bytes' ? { base64: '' } : files[e.path.replace(/^[A-Za-z]:/, '').replaceAll('\\', '/')] ?? '' }) as never)
   for (const [path, isDrawn] of [['/a/sized.svg', true], ['/a/box.svg', false]] as const) {
     const ui = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: path, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      plugin: 'jendela', component: 'AssistantMessage', requestId: path, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
       props: { text: `![Chart](${path})`, isFirstOfReply: true },
     } as never)
     expect(!!(await ui.find({ type: 'Image' }))).toBe(isDrawn)
@@ -353,7 +353,7 @@ test('on Linux a picture is drawn once ffmpeg was found, and drawing starts no s
   on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
   for (isFound of [false, true]) {
     const ui = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `l${isFound}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+      plugin: 'jendela', component: 'AssistantMessage', requestId: `l${isFound}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
       props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
     } as never)
     expect(!!(await ui.find({ type: 'Image' }))).toBe(isFound)
@@ -376,7 +376,7 @@ test('on Linux a % in a file name reaches ffmpeg as no pattern for other files',
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
   on('fs.read', () => ({ value: { base64: '' } }) as never)
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'p1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    plugin: 'jendela', component: 'AssistantMessage', requestId: 'p1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
     props: { text: '![Shot](/a/shot%2503d.jpg)', isFirstOfReply: true },
   } as never)
   const read = ran.filter(c => /^ff/.test(c[0]!))
@@ -392,21 +392,21 @@ test('on Linux temp files go to a new folder only this account can open, whateve
   on('clock.sleep', () => new Promise(() => {}) as never)
   on('process.run', (_, e) => {
     ran.push([...e.argv])
-    const said: Record<string, string> = { printenv: 'project/cache', mktemp: '/tmp/pretty-chat-x7Kq', ffprobe: 'width=1600\nheight=900' }
+    const said: Record<string, string> = { printenv: 'project/cache', mktemp: '/tmp/jendela-x7Kq', ffprobe: 'width=1600\nheight=900' }
     return { value: { exitCode: 0, stdout: said[e.argv[0]!] ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
   on('fs.read', () => ({ value: { base64: '' } }) as never)
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    plugin: 'jendela', component: 'AssistantMessage', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
     props: { text: '![Shot](/a/b.jpg)', isFirstOfReply: true },
   } as never)
   // It never looks at another session's folder: in a container that shares /tmp, nothing says whether that one is still used.
   expect(ran.filter(c => c[0] === 'find' || c[0] === 'ps')).toEqual([])
-  expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/pretty-chat-XXXXXXXXXX'])
+  expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/jendela-XXXXXXXXXX'])
   const written = ran.filter(c => c[0] === 'ffmpeg').map(c => c[c.length - 1]!)
   expect(written.length > 0).toBe(true)
-  expect(written.filter(f => !f.startsWith('/tmp/pretty-chat-x7Kq/'))).toEqual([])
+  expect(written.filter(f => !f.startsWith('/tmp/jendela-x7Kq/'))).toEqual([])
   await ui.unmount()
 })
 
@@ -424,7 +424,7 @@ test('a video filmed upright gets an upright place', async ($, on) => {
   await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
   for (let i = 0; i < 200; i++) await Promise.resolve()
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'v1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    plugin: 'jendela', component: 'AssistantMessage', requestId: 'v1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![Clip](/a/clip.mov)', isFirstOfReply: true },
   } as never)
   expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 24, rows: 20 })
@@ -464,8 +464,8 @@ test('Claude is told how to show a file, last and only where a terminal draws', 
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' as const }] }))
   const facts = { model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: [], outputStyle: null, traits: [] }
   const told = await $.prompt.compose(facts)
-  expect(told.sections.map(s => s.id)).toEqual(['intro', 'pretty-chat:showing-files'])
-  expect(told.sections[1]).toEqual({ id: 'pretty-chat:showing-files', text: showing(true), scope: 'session' })
+  expect(told.sections.map(s => s.id)).toEqual(['intro', 'jendela:showing-files'])
+  expect(told.sections[1]).toEqual({ id: 'jendela:showing-files', text: showing(true), scope: 'session' })
   expect((await $.prompt.compose({ ...facts, surfaces: [] })).sections.map(s => s.id)).toEqual(['intro'])
   expect(showing(false)).not.toContain('![')
 })
@@ -475,7 +475,7 @@ test('under Remote Control Claude sends files with SendUserFile, since claude.ai
   on('prompt.compose', () => ({ sections: [] }))
   // Measured on 2.1.352: a claude.ai viewer adds no surface, and Claude Code offers SendUserFile only while Remote Control is on.
   const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: ['Read', 'SendUserFile'], outputStyle: null, traits: [] })
-  expect(told.sections.map(s => s.id)).toEqual(['pretty-chat:showing-files'])
+  expect(told.sections.map(s => s.id)).toEqual(['jendela:showing-files'])
   const text = told.sections[0]!.text
   expect(text).toContain('SendUserFile')
   expect(text).not.toContain('](/')
@@ -495,7 +495,7 @@ test('a picture is written only into a temp folder that was made again if it wen
   on('fs.read', () => ({ value: { base64: '' } }) as never)
   for (const name of ['one', 'two']) {
     const ui = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: name, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      plugin: 'jendela', component: 'AssistantMessage', requestId: name, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
       props: { text: `![Shot](/a/${name}.jpg)`, isFirstOfReply: true },
     } as never)
     await ui.unmount()
@@ -552,13 +552,13 @@ test('a link to a file beside the Markdown file is a whole path, and the web is 
   expect(beside('[p](b.md)', 'C:/r')).toBe('[p](C:/r/b.md)')
 })
 
-test('pretty-chat leaves picture thumbnails to Claude Code only where it draws them itself', () => {
+test('jendela leaves picture thumbnails to Claude Code only where it draws them itself', () => {
   const ghostty = { version: '2.1.352', setting: '', isGhosttyOrKitty: true }
   expect(drawsThumbnails(ghostty, true, '2.1.346')).toBe(true)
   expect(drawsThumbnails({ ...ghostty, version: '2.1.346' }, true, '2.1.346')).toBe(true)
   expect(drawsThumbnails({ ...ghostty, version: '2.2.0' }, true, '2.1.347')).toBe(true)
   expect(drawsThumbnails({ ...ghostty, setting: '1' }, true, '2.1.346')).toBe(true)
-  // Older, off the fullscreen layout, switched off, another terminal, or not known yet: pretty-chat draws its own.
+  // Older, off the fullscreen layout, switched off, another terminal, or not known yet: jendela draws its own.
   expect(drawsThumbnails({ ...ghostty, version: '2.1.346' }, true, '2.1.347')).toBe(false)
   expect(drawsThumbnails(ghostty, false, '2.1.346')).toBe(false)
   expect(drawsThumbnails({ ...ghostty, setting: '0' }, true, '2.1.346')).toBe(false)
@@ -615,7 +615,7 @@ test('a click on a file link opens the preview only for what it draws; other fil
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('state.get', () => ({ value: { value: undefined, version: 0 } }))
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'k1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    plugin: 'jendela', component: 'AssistantMessage', requestId: 'k1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text, isFirstOfReply: true, onScreen: { first: 0, last: 1 } },
   } as never)
   expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf', 'file:///w/f.mmd'])
