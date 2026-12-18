@@ -285,6 +285,36 @@ test('on Linux an SVG is drawn with rsvg-convert, and stays a link where it is m
   expect(given.filter(p => p !== 'rsvg-convert')).toEqual([])
 })
 
+test('on Linux without rsvg-convert, ffmpeg draws an SVG that states its size; one with only a viewBox stays a link', async ($, on) => {
+  const ran: string[][] = []
+  const files: Record<string, string> = {
+    '/a/sized.svg': '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="460.8pt" height="345.6pt" viewBox="0 0 460.8 345.6">',
+    '/a/box.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" stroke-width="2">',
+  }
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/pretty-chat-x7Kq' : 'width=240\nheight=180', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', (_, e) => ({ value: e.as === 'bytes' ? { base64: '' } : files[e.path] ?? '' }) as never)
+  for (const [path, isDrawn] of [['/a/sized.svg', true], ['/a/box.svg', false]] as const) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: path, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: `![Chart](${path})`, isFirstOfReply: true },
+    } as never)
+    expect(!!(await ui.find({ type: 'Image' }))).toBe(isDrawn)
+    if (!isDrawn) expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe(`[Chart](file://${path})`)
+    await ui.unmount()
+  }
+  // ffmpeg draws the SVG itself at the size it is shown, not at its stated size, and never the one with only a viewBox.
+  const given = ran.filter(c => c.some(w => w.endsWith('.svg')))
+  expect(given.length > 0).toBe(true)
+  expect(given.filter(c => c[0] !== 'ffmpeg' || !c.includes('-width') || c.includes('/a/box.svg'))).toEqual([])
+})
+
 test('a picture fills the place it has in its own shape, and lines that wrap are counted', () => {
   const cell = { width: 16, height: 32 }
   expect(inCells({ width: 1600, height: 800 }, { width: 50, height: 40 }, cell)).toEqual({ width: 50, height: 13 })
