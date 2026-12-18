@@ -14,7 +14,7 @@ test('a pie is drawn as bars with value and percent', () => {
   expect(diagram('pie\n  title Only\n  "A b" : 1.5')).toMatch(/A b +█{30} +1\.5 +100%/)
   // A title on its own line draws the same.
   expect(diagram('pie\n  title Pets\n  "Dogs" : 1')).toContain('Pets')
-  falls('pie\n  "a" : x', 'pie\n  a : 1', 'pie\n  "a" : 1\n  accTitle: hi', 'pie\n  "a" : 0', 'pie\n  "a" : -1', 'pie\n  "a" : 1\n  "b" : 1,5', 'pie')
+  falls('pie\n  "a" : x', 'pie\n  a : 1', 'pie\n  "a" : 0', 'pie\n  "a" : -1', 'pie\n  "a" : 1\n  "b" : 1,5', 'pie')
 })
 
 test('a gantt is drawn on one date axis', () => {
@@ -31,8 +31,9 @@ test('a gantt is drawn on one date axis', () => {
   expect(new Set(rows.map(l => l.lastIndexOf('│'))).size).toBe(1)
   expect(Math.max(...diagram(src, 140).split('\n').map(l => l.length))).toBeGreaterThan(Math.max(...diagram(src, 70).split('\n').map(l => l.length)))
   falls(
-    'gantt\n  dateFormat DD/MM/YYYY\n  A :2026-01-01, 1d',
-    'gantt\n  excludes weekends\n  A :2026-01-01, 1d',
+    'gantt\n  dateFormat YYYY-MM\n  A :2026-01-01, 1d',
+    'gantt\n  excludes holidays\n  A :2026-01-01, 1d',
+    'gantt\n  A :2026-01-01, 2M',
     'gantt\n  A :a1, after nope, 1d',
     'gantt\n  A :1d',
     'gantt\n  A :2026-01-01, 3 days',
@@ -49,7 +50,7 @@ test('a timeline lists the events under each period', () => {
   expect(art).toMatch(/2004\n├─ Facebook\n└─ Google\n/)
   expect(art).toMatch(/2005\n├─ YouTube\n└─ Reddit\n/)
   expect(art).toMatch(/2002\n└─ LinkedIn\n/)
-  falls('timeline LR\n  2002 : A', 'timeline\n  : orphan', '---\ntitle: x\n---\ntimeline\n  2002 : A', 'timeline\n  %%{init: {}}%%\n  2002 : A', 'timeline')
+  falls('timeline XY\n  2002 : A', 'timeline\n  : orphan', 'timeline')
 })
 
 test('a mindmap is drawn as a tree', () => {
@@ -75,8 +76,7 @@ test('a gitGraph is drawn with one column per branch', () => {
     'gitGraph\n  commit id: "x"\n  commit id: "x"',
     'gitGraph\n  cherry-pick id: "nope"',
     'gitGraph\n  branch a order: 2',
-    'gitGraph LR:\n  commit',
-    'gitGraph\n  %%{init: {}}%%\n  commit',
+    'gitGraph LR:\n  commit\n  cherry-pick id: "nope"',
   )
 })
 
@@ -130,7 +130,7 @@ test('a requirementDiagram is drawn as boxes and relations', () => {
     'requirementDiagram\n  element e {\n    type: x\n  }\n  e - satisfies -> nope',
     'requirementDiagram\n  requirement r {\n    color: red\n  }',
     'requirementDiagram\n  requirement r {\n    id: 1',
-    'requirementDiagram\n  requirement r {\n    id: 1\n  }\n  style r fill:#f9f',
+    'requirementDiagram\n  requirement r {\n    id: 1\n  }\n  nonsense',
     'requirementDiagram',
   )
 })
@@ -140,7 +140,7 @@ test('a block diagram is drawn as boxes in columns', () => {
   has(art, 'Alpha', 'Alpha ──► b', 'c ──uses──► e')
   expect(art.split('\n').filter(l => l.startsWith('╭')).length).toBe(2)
   expect(art.split('\n').find(l => l.includes('Alpha'))).toMatch(/Alpha +│ +│ +b +│/)
-  falls('block-beta\n  block:grp\n    a\n  end', 'block-beta\n  a --> z', 'block-beta\n  columns 2\n  a:3', 'block-beta\n  a{{hex}}', 'block-beta')
+  falls('block-beta\n  block:grp\n    a', 'block-beta\n  a --> z', 'block-beta\n  columns 2\n  a:3', 'block-beta\n  a{{hex', 'block-beta')
 })
 
 test('an architecture diagram is drawn as groups, services and edges', () => {
@@ -158,7 +158,7 @@ test('a C4 diagram is drawn as boxes in boundaries, with a list of relations', (
     'C4Context\n  AddElementTag("t")',
     'C4Dynamic\n  Person(a, "A")\n  Person(b, "B")\n  RelIndex(1, a, b, "x")',
     'C4Context\n  Enterprise_Boundary(b0, "Bank") {\n    Person(a, "A")',
-    'C4Context\n  Person(a, "A", $tags="t")',
+    'C4Context\n  Person(a, "A", $descr="t")',
     'C4Context',
   )
 })

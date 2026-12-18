@@ -80,7 +80,7 @@ test('a mermaid diagram that would lose or change a word is not drawn', () => {
   expect(diagram('sequenceDiagram\n  participant U as User\n  U->>U: think')).toContain('think')
   expect(diagram('graph TD\n  A["one<br/>two"] --> B')).toContain('two')
   // Its parser drops these words without a fault.
-  for (const text of ['graph LR\n  Ölçer --> B', 'graph LR\n  A --> B;C --> D', 'graph LR\n  A --o B', 'graph LR\n  A ~~~ B']) expect(diagram(text)).toBe('')
+  for (const text of ['graph LR\n  Ölçer --> B', 'graph LR\n  A --> B;C --> D', 'graph LR\n  A --o B']) expect(diagram(text)).toBe('')
   // It counts every character as one cell, so a wider or zero-width one pushes its box out of line; accents are fine.
   for (const label of ['日本語 ラベル', 'Deploy 🚀', '한국어', 'ｆｕｌｌ', 'Flag 🇮🇩', 'Cafe\u0301']) expect(diagram(`graph LR\n  A["${label}"] --> B`)).toBe('')
   expect(diagram('graph LR\n  A["Café über"] --> B')).toContain('Café über')

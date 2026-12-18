@@ -706,6 +706,44 @@ async function openPreview($: EngineInterface, path: string) {
 }
 
 // A ```mermaid fence drawn in box-drawing lines by beautiful-mermaid; '' where it can't be drawn whole.
+// Newer syntax beautiful-mermaid doesn't read, as the older syntax it does: `A@{ shape: cyl, label: "x" }` is `A[("x")]`,
+// an edge id (`A e1@--> B`) and its animation lines are dropped, a sequence participant's `@{ "type": ... }` is a shape.
+const SHAPES: Record<string, [string, string]> = {
+  rect: ['[', ']'], rectangle: ['[', ']'], proc: ['[', ']'], process: ['[', ']'], rounded: ['(', ')'], event: ['(', ')'],
+  stadium: ['([', '])'], terminal: ['([', '])'], subproc: ['[[', ']]'], subroutine: ['[[', ']]'], 'fr-rect': ['[[', ']]'],
+  cyl: ['[(', ')]'], cylinder: ['[(', ')]'], db: ['[(', ')]'], database: ['[(', ')]'], circle: ['((', '))'], circ: ['((', '))'],
+  diamond: ['{', '}'], decision: ['{', '}'], question: ['{', '}'], hex: ['{{', '}}'], hexagon: ['{{', '}}'], prepare: ['{{', '}}'],
+  'lean-r': ['[/', '/]'], 'lean-right': ['[/', '/]'], 'in-out': ['[/', '/]'], 'lean-l': ['[\\', '\\]'], 'lean-left': ['[\\', '\\]'],
+  'out-in': ['[\\', '\\]'], 'trap-b': ['[/', '\\]'], 'trap-bottom': ['[/', '\\]'], priority: ['[/', '\\]'],
+  'trap-t': ['[\\', '/]'], 'trap-top': ['[\\', '/]'], manual: ['[\\', '/]'], 'dbl-circ': ['(((', ')))'], 'double-circle': ['(((', ')))'],
+  odd: ['>', ']'],
+}
+const KEYS = /(?:"(\w+)"|(\w+))\s*:\s*(?:"([^"]*)"|([\w-]+))/g
+// The keys of `{ shape: cyl, "label": "x" }`; undefined where something else is in it.
+const keys = (inner: string) => inner.replace(KEYS, '').replace(/[\s,]/g, '') ? undefined : new Map([...inner.matchAll(KEYS)].map(m => [m[1] ?? m[2]!, m[3] ?? m[4]!]))
+function modern(source: string) {
+  if (/^(graph|flowchart)\b/.test(source)) {
+    return source.split('\n').filter(l => !/^\s*\w+@\{\s*(?:animate|animation|curve|step)\b[^}]*\}\s*$/.test(l)).join('\n')
+      .replace(/(\w+)@\{([^{}]*)\}/g, (all, id: string, inner: string) => {
+        const k = keys(inner), shape = k?.get('shape')
+        // A shape it has no outline for is a box: the label is the text.
+        const pair = shape === undefined ? undefined : SHAPES[shape] ?? ['[', ']']
+        return pair && [...k!.keys()].every(x => x === 'shape' || x === 'label') ? `${id}${pair[0]}"${k!.get('label') ?? id}"${pair[1]}` : all
+      })
+      .replace(/(?<=\s)\w+@(?=--|==|-\.)/g, '')
+      // An invisible link only sets the layout: its two ends are nodes with nothing between them.
+      .replace(/[ \t]*~~~[ \t]*/g, '\n')
+  }
+  if (/^sequenceDiagram\b/.test(source)) {
+    return source.replace(/^(\s*(?:participant|actor)\s+\w+)@\{([^{}]*)\}(\s+as\s+\S.*)?$/gm, (all, head: string, inner: string, as?: string) => {
+      const k = keys(inner)
+      if (!k || ![...k.keys()].every(x => x === 'type' || x === 'alias') || (as && k.has('alias'))) return all
+      return head + (as ?? (k.has('alias') ? ` as ${k.get('alias')}` : ''))
+    })
+  }
+  return source
+}
+
 // Words of the source that are syntax, not text in the drawing.
 const SYNTAX = /^(graph|flowchart|subgraph|end|direction|TB|TD|BT|RL|LR|stateDiagram|v2|state|sequenceDiagram|participant|actor|as|Note|note|over|left|right|of|loop|alt|else|opt|par|and|rect|activate|deactivate|autonumber|classDiagram|class|erDiagram)$/
 const WORD = /[\p{L}\p{N}_]+/gu
@@ -714,29 +752,56 @@ const WIDE = /[\p{Extended_Pictographic}\p{M}\u{1F1E6}-\u{1F1FF}\u200B-\u200F\u1
 // shortcut: kept for the session, a few hundred bytes a diagram; cap it if sessions hold thousands.
 const diagrams = new Map<string, string>()
 // `room` only sizes a gantt, in steps of 10 so that a resize doesn't fill the cache.
-export function diagram(source: string, room = 80) {
-  const key = /gantt/.test(source) ? `${Math.floor(room / 10)}\n${source}` : source
+export function diagram(raw: string, room = 80) {
+  const key = /gantt/.test(raw) ? `${Math.floor(room / 10)}\n${raw}` : raw
   let art = diagrams.get(key)
   if (art !== undefined) return art
+  // Frontmatter and %%{init}%% directives carry settings, not text, but for a `title:`, which heads the drawing.
+  let source = raw.replace(/\r/g, '').replace(/%%\{[\s\S]*?\}%%[ \t]*/g, '')
+  let title = ''
+  const front = /^\s*---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(source)
+  if (front) {
+    source = source.slice(front[0].length)
+    const t = /^title:[ \t]*(.*?)[ \t]*$/m.exec(front[1]!)?.[1] ?? ''
+    title = (/^(["'])(.*)\1$/.exec(t)?.[2] ?? t).trim()
+    // A title in the diagram wins over this one.
+    if (!/^\s*(graph|flowchart|stateDiagram|classDiagram|erDiagram|sequenceDiagram)/.test(source) && /^[ \t]*title[ \t]+\S/m.test(source)) title = ''
+  }
+  // Read aloud, not drawn.
+  source = source.replace(/^[ \t]*accDescr[ \t]*\{[^}]*\}[ \t]*$/gm, '').replace(/^[ \t]*acc(?:Title|Descr)[ \t]*:.*$/gm, '').replace(/^(\s*%%[^\n]*\n)*\s*/, '')
+  // Only a gitGraph names its first branch from a setting; the drawing would say `main`.
+  if (/mainBranchName/.test(raw) && /^gitGraph\b/.test(source)) { diagrams.set(key, ''); return '' }
   art = ''
   // It counts each character as one cell, so one of these would push its box out of line.
-  const isWide = WIDE.test(source)
+  const isWide = WIDE.test(source + title)
   // The types it doesn't draw: charts.ts draws seven of them, and gives '' where one can't be read whole.
   const own = isWide ? undefined : chart(source, Math.floor(room / 10) * 10)
   if (own !== undefined) art = own
   else if (!isWide) try {
+    // A state diagram allows a comment after a line.
+    if (/^stateDiagram/.test(source)) source = source.replace(/[ \t]+%%.*$/gm, '')
     // Its parser reads `A-->B` as one node `A--` and drops B: a space before the arrow, outside any label, keeps them apart.
-    const spaced = source.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
+    // A class or ER relation has `o--`, `}o--o{`: there that space would break it.
+    const norm = modern(source)
+    const spaced = /^(classDiagram|erDiagram)/.test(source) ? norm : norm.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
     art = renderMermaidASCII(spaced, { colorMode: 'none', paddingY: 1 }).split('\n').map(l => l.trimEnd()).join('\n')
+    // A chart shows its numbers by position and has no room for the y axis title: the line above has it.
+    const isChart = /^xychart/.test(source)
+    const yTitle = isChart ? /^[ \t]*y-axis[ \t]+(?:"([^"]*)"|([^\s\d]\S*))/m.exec(source) : null
+    if (yTitle) art = `↑ ${yTitle[1] ?? yTitle[2]}\n${art}`
     // It drops other things it can't read without a fault, so each word of the source must be in the drawing. Not drawn
     // as written: the header, styling lines, tags, ids that have a label and aliases.
-    const body = source.split('\n').slice(1).filter(l => !/^\s*(%%|style|classDef|class |linkStyle|click)/.test(l)).join('\n').replace(/<[^>]*>|:::\w+/g, ' ')
+    let body = norm.split('\n').slice(1).filter(l => !/^\s*(%%|style|classDef|class |linkStyle|click)/.test(l)).join('\n').replace(/<[^>]*>|:::\w+/g, ' ')
+    // The `o` of `o--` and `--o` is an arrowhead.
+    body = body.replace(/(?<![\w])o--|--o(?![\w])/g, ' -- ')
+    if (isChart) body = body.replace(/^[ \t]*y-axis\b.*$/gm, '').replace(/\b\d+(?:\.\d+)?\b|\b(?:title|x-axis|bar|line|horizontal)\b/g, ' ')
     const named = new Set([...(body.match(/\w+(?:-\w+)*(?=\s*(\[|\(|\{|>[^>]))/g) ?? []), ...[...body.matchAll(/\b(?:participant|actor)\s+(\S+)\s+as\b/g)].map(m => m[1]!)])
     const drawn = new Set(art.match(WORD))
     if (body.replace(/\w+(?:-\w+)*/g, w => (named.has(w) ? ' ' : w)).match(WORD)?.some(w => !SYNTAX.test(w) && !drawn.has(w))) art = ''
   } catch {
     art = ''
   }
+  if (art && title) art = `${title}\n\n${art}`
   diagrams.set(key, art)
   return art
 }

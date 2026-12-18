@@ -62,14 +62,15 @@ function requirementDiagram(head: string, rows: Row[]) {
   let current: string[] | undefined, allowed: string[] = []
   const nameOf = (s: string) => unquote(s)
   for (const { t } of rows) {
+    if (!current && (/^(style|classDef|class)\s/.test(t) || /^direction\s+(TB|BT|LR|RL)$/.test(t))) continue
     if (current) {
       if (t === '}') { current = undefined; continue }
       const f = /^(\w+)\s*:\s*(.*)$/.exec(t)
-      if (!f || !allowed.includes(f[1]!) || !f[2]!.trim()) return unread()
+      if (!f || !allowed.includes(f[1]!.toLowerCase()) || !f[2]!.trim()) return unread()
       current.push(`${f[1]}: ${unquote(f[2]!)}`)
       continue
     }
-    const b = new RegExp(`^(\\w+)\\s+(${NAME})\\s*\\{$`).exec(t)
+    const b = new RegExp(`^(\\w+)\\s+(${NAME})(?::::\\w+)?\\s*\\{$`).exec(t)
     if (b) {
       const isElement = b[1] === 'element'
       if (!isElement && !REQUIREMENT.test(b[1]!)) unread()
@@ -92,48 +93,92 @@ function requirementDiagram(head: string, rows: Row[]) {
   return [...order.flatMap(o => box(o.slice(1), o[0])), ...(relations.length ? ['', ...relations] : [])].join('\n')
 }
 
+// The delimiters of a block's shape, longest first; a shape is only the outline, so each is drawn as a box.
+const OUTLINES = ['(((|)))', '((|))', '([|])', '[[|]]', '[(|)]', '{{|}}', '[/|/]', '[/|\\]', '[\\|\\]', '[\\|/]', '<[|]>', '>|]', '[|]', '(|)', '{|}'].map(p => p.split('|') as [string, string])
+const ARROWS: Record<string, string> = { right: '→', left: '←', up: '↑', down: '↓', x: '↔', y: '↕' }
+type Block = { label: string, span: number, isSpace: boolean, kids?: Block[], columns?: number }
 function block(head: string, rows: Row[]) {
   exact(head, /^block(-beta)?$/)
-  let columns: number | undefined
-  const cells: { label: string, span: number, isSpace: boolean }[] = []
+  const root: Block = { label: '', span: 1, isSpace: false, kids: [] }
+  const stack = [root]
   const ids = new Map<string, string>()
   const edges: [string, string, string][] = []
-  const token = /\s*(\w+)(?:\["([^"]*)"\]|\[([^\]"]*)\]|\("([^"]*)"\)|\(([^)"]*)\))?(?::(\d+))?/y
+  const known = (id: string, label: string) => { if (ids.has(id)) unread(); ids.set(id, label) }
   for (const { t } of rows) {
     const c = /^columns\s+(\d+)$/.exec(t)
-    if (c) { columns = once(columns, +c[1]!); continue }
+    if (c) { const here = stack[stack.length - 1]!; here.columns = once(here.columns, +c[1]!); continue }
     if (/^(style|classDef|class)\s/.test(t)) continue
     const e = /^(\w+)\s*(?:--\s*"([^"]*)"\s*-->|-->)\s*(\w+)$/.exec(t)
     if (e) { edges.push([e[1]!, e[2] ?? '', e[3]!]); continue }
-    token.lastIndex = 0
     for (let i = 0; i < t.length;) {
-      token.lastIndex = i
-      const m = token.exec(t) ?? unread()
-      const span = m[6] === undefined ? 1 : +m[6]
-      const label = clean(m[2] ?? m[3] ?? m[4] ?? m[5] ?? m[1]!)
-      if (!span || !label) unread()
-      const isSpace = m[1] === 'space' && m[2] === undefined && m[3] === undefined && m[4] === undefined && m[5] === undefined
-      if (!isSpace) { if (ids.has(m[1]!)) unread(); ids.set(m[1]!, label) }
-      cells.push({ label, span, isSpace })
-      i = token.lastIndex
+      const rest = t.slice(i)
+      const ws = /^\s+/.exec(rest)
+      if (ws) { i += ws[0].length; continue }
+      // A group: `block:id`, or `block:id:2` across two columns, up to its `end`.
+      const g = /^block(?::(\w+))?(?::(\d+))?(?=\s|$)/.exec(rest)
+      if (g) {
+        if (g[1]) known(g[1], g[1])
+        const kid: Block = { label: '', span: g[2] === undefined ? 1 : +g[2], isSpace: false, kids: [] }
+        stack[stack.length - 1]!.kids!.push(kid); stack.push(kid)
+        i += g[0].length
+        continue
+      }
+      if (/^end(?=\s|$)/.test(rest)) {
+        if (stack.length < 2) unread()
+        stack.pop()
+        i += 3
+        continue
+      }
+      const m = /^(\w+)/.exec(rest) ?? unread()
+      let j = m[0].length, label: string | undefined, arrows = ''
+      for (const [open, close] of OUTLINES) {
+        if (!rest.startsWith(open, j)) continue
+        const q = rest[j + open.length] === '"'
+        const from = j + open.length + (q ? 1 : 0)
+        const to = rest.indexOf(q ? '"' : close, from)
+        if (to < 0 || (q && !rest.startsWith(close, to + 1)) || (!q && /["]/.test(rest.slice(from, to)))) continue
+        label = rest.slice(from, to)
+        j = to + (q ? 1 : 0) + close.length
+        if (open === '<[') {
+          const d = /^\(([a-z]+(?:\s*,\s*[a-z]+)*)\)/.exec(rest.slice(j)) ?? unread()
+          arrows = d[1]!.split(/\s*,\s*/).map(x => ARROWS[x] ?? unread()).join('')
+          j += d[0].length
+        }
+        break
+      }
+      const sp = /^:(\d+)/.exec(rest.slice(j))
+      if (sp) j += sp[0].length
+      const text = clean((label ?? m[1]!).replace(/&nbsp;/g, ' '))
+      const isSpace = m[1] === 'space' && label === undefined
+      const span = sp ? +sp[1]! : 1
+      if (!span || (!text && !arrows)) unread()
+      if (!isSpace) known(m[1]!, text || m[1]!)
+      stack[stack.length - 1]!.kids!.push({ label: [text, arrows].filter(Boolean).join(' '), span, isSpace })
+      i += j
     }
   }
-  if (!cells.some(k => !k.isSpace)) unread()
-  const per = columns ?? cells.reduce((n, k) => n + k.span, 0)
-  if (cells.some(k => k.span > per)) unread()
-  // Each column is as wide as the widest label needs it, a span sharing its columns' gaps.
-  const unit = Math.max(...cells.filter(k => !k.isSpace).map(k => Math.ceil((k.label.length + 4 - (k.span - 1) * 2) / k.span)))
-  const lines: string[] = []
-  let row: string[][] = [], used = 0
-  const flush = () => { if (row.length) lines.push(...beside(row)); row = []; used = 0 }
-  for (const k of cells) {
-    if (used + k.span > per) flush()
-    const w = k.span * unit + (k.span - 1) * 2
-    const inner = w - 4
-    row.push(k.isSpace ? Array.from({ length: 3 }, () => ' '.repeat(w)) : box([pad(' '.repeat(Math.floor((inner - k.label.length) / 2)) + k.label, inner)]))
-    used += k.span
+  if (stack.length > 1) unread()
+  // Each column is as wide as the widest label or group needs it, a span sharing its columns' gaps.
+  const draw = (b: Block): string[] => {
+    const kids = b.kids!
+    const per = b.columns ?? kids.reduce((n, k) => n + k.span, 0)
+    if (!kids.some(k => !k.isSpace) || kids.some(k => k.span > per)) unread()
+    const inner = kids.map(k => (k.kids ? draw(k) : undefined))
+    const unit = Math.max(...kids.map((k, n) => (k.isSpace ? 0 : Math.ceil(((inner[n] ? longest(inner[n]!) + 4 : k.label.length + 4) - (k.span - 1) * 2) / k.span))))
+    const lines: string[] = []
+    let row: string[][] = [], used = 0
+    const flush = () => { if (row.length) lines.push(...beside(row)); row = []; used = 0 }
+    kids.forEach((k, n) => {
+      if (used + k.span > per) flush()
+      const w = k.span * unit + (k.span - 1) * 2
+      const content = inner[n]
+      row.push(k.isSpace ? Array.from({ length: 3 }, () => ' '.repeat(w)) : content ? box(content.map(l => pad(l, w - 4))) : box([pad(' '.repeat(Math.floor((w - 4 - k.label.length) / 2)) + k.label, w - 4)]))
+      used += k.span
+    })
+    flush()
+    return lines
   }
-  flush()
+  const lines = draw(root)
   const named = (id: string) => ids.get(id) ?? unread()
   return [...lines, ...(edges.length ? ['', ...edges.map(([a, label, b]) => `${named(a)} ──${label}──► ${named(b)}`.replace('────►', '──►'))] : [])].join('\n')
 }
@@ -146,6 +191,8 @@ function architecture(head: string, rows: Row[]) {
   const edges: string[] = []
   const decl = /^(group|service|junction)\s+(\w+)(?:\([^)]*\))?(?:\[([^\]]*)\])?(?:\s+in\s+(\w+))?$/
   for (const { t } of rows) {
+    // Only where the services sit.
+    if (/^align\s+(row|column)\s+\w+(\s+\w+)+$/.test(t)) continue
     const d = decl.exec(t)
     if (d) {
       if (nodes.has(d[2]!) || (d[1] === 'junction' && d[3] !== undefined)) unread()
@@ -185,7 +232,8 @@ function c4(head: string, rows: Row[]) {
     // Styling and layout macros carry no text.
     if (/^(Update(Element|Rel)Style|UpdateLayoutConfig|LAYOUT_\w+|SHOW_LEGEND|HIDE_STEREOTYPE)\(.*\)$/.test(t)) continue
     const m = /^(\w+)\((.*)\)(\s*\{)?$/.exec(t) ?? unread()
-    const a = args(m[2]!)
+    // A tag, a sprite and a link style or open the element: no text in them.
+    const a = args(m[2]!).filter(x => !/^\$(tags|sprite|link)\s*=/.test(x))
     if (a.some(x => x.startsWith('$'))) unread()
     const macro = m[1]!
     if (REL.test(macro)) {
@@ -237,7 +285,7 @@ const ENTRY = /(\w+)(?:\[(?:"([^"]*)"|([^\]"]*))\])?/g
 function radar(head: string, rows: Row[]) {
   exact(head, /^radar(-beta)?$/)
   let heading_: string | undefined, min = 0, max: number | undefined
-  const axes: string[] = []
+  const axes: string[] = [], axisIds: string[] = []
   const curves: { label: string, values: string[] }[] = []
   for (const { t } of rows) {
     const ti = title(t, heading_)
@@ -249,12 +297,20 @@ function radar(head: string, rows: Row[]) {
       const found = [...ax[1]!.matchAll(ENTRY)]
       if (!found.length || ax[1]!.replace(ENTRY, '').replace(/[\s,]/g, '')) unread()
       axes.push(...found.map(m => clean(m[2] ?? m[3] ?? m[1]!)))
+      axisIds.push(...found.map(m => m[1]!))
     } else if (cu) {
       // `a["A"]{1, 2}, b["B"]{3, 4}`: each curve is a name and its values in braces.
       const found = [...cu[1]!.matchAll(new RegExp(`${ENTRY.source}\\s*\\{([^{}]*)\\}`, 'g'))]
       if (!found.length || cu[1]!.replace(new RegExp(`${ENTRY.source}\\s*\\{([^{}]*)\\}`, 'g'), '').replace(/[\s,]/g, '')) unread()
       for (const c of found) {
-        const values = c[4]!.split(',').map(v => v.trim())
+        let values = c[4]!.split(',').map(v => v.trim())
+        // `{ axis3: 30, axis1: 20 }`: each value by the id of its axis, in any order.
+        if (values.every(v => /^\w+\s*:\s*-?\d/.test(v))) {
+          const named = new Map(values.map(v => v.split(/\s*:\s*/) as [string, string]))
+          if (named.size !== values.length) unread()
+          values = axisIds.map(id => named.get(id) ?? unread())
+          if (named.size !== axisIds.length) unread()
+        }
         if (values.some(v => !/^-?\d+(\.\d+)?$/.test(v))) unread()
         curves.push({ label: clean(c[2] ?? c[3] ?? c[1]!), values })
       }

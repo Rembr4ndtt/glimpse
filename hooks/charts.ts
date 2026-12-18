@@ -11,32 +11,17 @@ const KIND = /^(?:(pie|gantt|timeline|mindmap|gitGraph|journey|quadrantChart|kan
 export function chart(source: string, room = 80): string | undefined {
   const all = source.split('\n').map(l => l.replace(/\r$/, ''))
   let i = 0
-  let isStyled = false
-  if (all[0]?.trim() === '---') {
-    const end = all.indexOf('---', 1)
-    if (end < 0) return undefined
-    i = end + 1
-    isStyled = true
-  }
-  for (; i < all.length; i++) {
-    const t = all[i]!.trim()
-    if (t.startsWith('%%{')) isStyled = true
-    else if (t && !t.startsWith('%%')) break
-  }
+  while (i < all.length && (!all[i]!.trim() || all[i]!.trim().startsWith('%%'))) i++
   const head = all[i]?.trim() ?? ''
   const found = KIND.exec(head)
   const kind = found?.[1] ?? (found?.[2] ? 'c4' : undefined)
   if (!kind) return undefined
   try {
-    // Frontmatter and %%{init}%% directives carry a title or a theme this doesn't apply.
-    if (isStyled) unread()
     const rows: Row[] = []
     for (const raw of all.slice(i + 1)) {
       const t = raw.trim()
-      if (t.startsWith('%%{')) unread()
       if (!t || t.startsWith('%%')) continue
       const indent = /^\s*/.exec(raw)![0]
-      if (indent.includes('\t') && kind === 'mindmap') unread()
       rows.push({ t, indent: indent.length })
     }
     const drawers = { pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, c4, sankey, radar, treemap }
@@ -71,44 +56,82 @@ function pie(head: string, rows: Row[]) {
 }
 
 const DAY = 86_400_000
-const UNIT: Record<string, number> = { h: 3_600_000, d: DAY, w: 7 * DAY }
+const UNIT: Record<string, number> = { ms: 1, s: 1000, m: 60_000, h: 3_600_000, d: DAY, w: 7 * DAY }
 type Task = { name: string, section: string, tags: string[], id?: string, start: string | string[], end: string, from?: number, to?: number }
-const date = (tok: string) => {
-  const m = /^(\d{4})-(\d{2})-(\d{2})$/.exec(tok)
-  if (!m) return undefined
-  const t = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!)
-  return new Date(t).toISOString().slice(0, 10) === tok ? t : unread()
+type Format = { isDate: boolean, parse: (tok: string) => number | undefined, show: (t: number) => string }
+// A dateFormat of YYYY MM DD HH mm ss (anything else in it stands for itself), or X, the seconds since 1970.
+// `parse` is undefined for a word that isn't one, and unread for one that names a day that doesn't exist.
+const reader = (format: string): Format => {
+  if (format === 'X') return { isDate: false, parse: tok => (/^\d+$/.test(tok) ? +tok * 1000 : undefined), show: t => String(t / 1000) }
+  const fields: string[] = []
+  const re = new RegExp(`^${format.replace(/YYYY|MM|DD|HH|mm|ss|[A-Za-z]|[^A-Za-z]/g, tk => {
+    if (/^[A-Za-z]$/.test(tk)) return unread()
+    if (/^[A-Za-z]/.test(tk)) { fields.push(tk); return tk === 'YYYY' ? '(\\d{4})' : '(\\d{2})' }
+    return tk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+  })}$`)
+  const hasDate = fields.some(f => /^(YYYY|MM|DD)$/.test(f)), hasSeconds = fields.includes('ss')
+  return {
+    isDate: hasDate,
+    parse: tok => {
+      const m = re.exec(tok)
+      if (!m) return undefined
+      const f = Object.fromEntries(fields.map((k, i) => [k, +m[i + 1]!]))
+      const [y, mo, d, h, mi, se] = [f.YYYY ?? 1970, f.MM ?? 1, f.DD ?? 1, f.HH ?? 0, f.mm ?? 0, f.ss ?? 0] as [number, number, number, number, number, number]
+      const t = Date.UTC(y, mo - 1, d, h, mi, se)
+      const u = new Date(t)
+      return u.getUTCFullYear() === y && u.getUTCMonth() === mo - 1 && u.getUTCDate() === d && h < 24 && mi < 60 && se < 60 ? t : unread()
+    },
+    show: t => {
+      const s = new Date(t).toISOString()
+      if (!hasDate) return s.slice(11, hasSeconds ? 19 : 16)
+      return s.slice(11, 16) === '00:00' ? s.slice(0, 10) : `${s.slice(0, 10)} ${s.slice(11, 16)}`
+    },
+  }
 }
-const stamp = (t: number) => { const s = new Date(t).toISOString(); return s.slice(11, 16) === '00:00' ? s.slice(0, 10) : `${s.slice(0, 10)} ${s.slice(11, 16)}` }
-const DURATION = /^(\d+(?:\.\d+)?)([hdw])$/
+const DURATION = /^(\d+(?:\.\d+)?)(ms|[smhdw])$/
+const DAYS = ['sunday', 'monday', 'tuesday', 'wednesday', 'thursday', 'friday', 'saturday']
 function gantt(head: string, rows: Row[], room: number) {
   exact(head, /^gantt$/)
-  let title: string | undefined, section = ''
-  const tasks: Task[] = []
+  let title: string | undefined, section = '', format: string | undefined
+  let weekend = 6
+  const excludes: string[] = []
+  const raw: { name: string, section: string, tokens: string[] }[] = []
   for (const { t } of rows) {
-    const ti = keyword(t, 'title'), se = keyword(t, 'section')
+    const ti = keyword(t, 'title'), se = keyword(t, 'section'), df = keyword(t, 'dateFormat'), ex = keyword(t, 'excludes')
     if (ti !== undefined) { title = once(title, clean(ti)); continue }
     if (se !== undefined) { section = clean(se); continue }
-    // Mermaid reads a missing dateFormat as this one too.
-    if (/^dateFormat\s+YYYY-MM-DD$/.test(t)) continue
+    if (df !== undefined) { format = once(format, df.trim()); continue }
+    if (ex !== undefined) { excludes.push(...ex.split(/[\s,]+/).filter(Boolean)); continue }
+    if (/^weekend\s+(friday|saturday)$/.test(t)) { weekend = t.endsWith('friday') ? 5 : 6; continue }
     // Only how the axis is labelled: the drawing has its own.
-    if (/^(axisFormat|tickInterval|todayMarker)\s+\S/.test(t)) continue
+    if (/^(axisFormat|tickInterval|todayMarker|weekday)\s+\S/.test(t)) continue
     const at = t.indexOf(':')
     const name = at < 0 ? '' : clean(t.slice(0, at))
     if (!name) unread()
-    const tokens = t.slice(at + 1).split(',').map(s => s.trim())
+    raw.push({ name, section, tokens: t.slice(at + 1).split(',').map(s => s.trim()) })
+  }
+  const fmt = reader(format ?? 'YYYY-MM-DD')
+  const date = fmt.parse
+  for (const x of excludes) if (x !== 'weekends' && !DAYS.includes(x) && !(/^\d{4}-\d{2}-\d{2}$/.test(x) && reader('YYYY-MM-DD').parse(x) !== undefined)) unread()
+  const tasks: Task[] = []
+  for (const { name, section, tokens } of raw) {
     const tags: string[] = []
-    while (/^(done|active|crit|milestone)$/.test(tokens[0] ?? '')) tags.push(tokens.shift()!)
-    const isStart = (s: string) => !!date(s) || /^after(\s+[\w-]+)+$/.test(s)
-    const isEnd = (s: string) => !!date(s) || DURATION.test(s)
+    while (/^(done|active|crit|milestone|vert)$/.test(tokens[0] ?? '')) tags.push(tokens.shift()!)
+    const isStart = (s: string) => date(s) !== undefined || /^after(\s+[\w-]+)+$/.test(s)
+    const isEnd = (s: string) => date(s) !== undefined || DURATION.test(s) || /^until(\s+[\w-]+)+$/.test(s)
     const n = tokens.length
     if (n < 1 || n > 3) unread()
     const [id, start, end] = n === 3 ? tokens as [string, string, string] : n === 2 ? [undefined, tokens[0]!, tokens[1]!] : [undefined, '', tokens[0]!]
-    if (!isEnd(end) || (n > 1 && !isStart(start)) || (id !== undefined && (!/^[\w-]+$/.test(id) || date(id) || DURATION.test(id)))) unread()
+    if (!isEnd(end) || (n > 1 && !isStart(start)) || (id !== undefined && (!/^[\w-]+$/.test(id) || date(id) !== undefined || DURATION.test(id)))) unread()
     if (id !== undefined && tasks.some(k => k.id === id)) unread()
     tasks.push({ name, section, tags, id, start: n === 1 ? 'previous' : start.startsWith('after') ? start.split(/\s+/).slice(1) : start, end })
   }
   if (!tasks.length) unread()
+  const isExcluded = (t: number) => {
+    const w = new Date(t).getUTCDay(), iso = w || 7
+    return (excludes.includes('weekends') && (iso === weekend || iso === weekend + 1)) || excludes.includes(DAYS[w]!) || excludes.includes(new Date(t).toISOString().slice(0, 10))
+  }
+  const refs = (ids: string[]) => ids.map(id => tasks.find(x => x.id === id) ?? unread())
   for (let pass = 0; pass <= tasks.length; pass++) {
     for (const [k, task] of tasks.entries()) {
       if (task.to !== undefined) continue
@@ -116,23 +139,34 @@ function gantt(head: string, rows: Row[], room: number) {
       if (task.start === 'previous') from = k === 0 ? unread() : tasks[k - 1]!.to
       else if (typeof task.start === 'string') from = date(task.start)
       else {
-        const ends = task.start.map(id => { const d = tasks.find(x => x.id === id) ?? unread(); return d.to })
+        const ends = refs(task.start).map(d => d.to)
         from = ends.includes(undefined) ? undefined : Math.max(...ends as number[])
       }
       if (from === undefined) continue
       const m = DURATION.exec(task.end)
-      const to = m ? from + Math.round(+m[1]! * UNIT[m[2]!]!) : date(task.end)!
+      let to: number | undefined
+      if (m) to = from + Math.round(+m[1]! * UNIT[m[2]!]!)
+      else if (task.end.startsWith('until')) {
+        // The earliest start of the tasks named.
+        const starts = refs(task.end.split(/\s+/).slice(1)).map(d => d.from)
+        to = starts.includes(undefined) ? undefined : Math.min(...starts as number[])
+      } else to = date(task.end)
+      if (to === undefined) continue
+      // Each excluded day inside a task, by its duration, pushes its end out a day; a written end date stays.
+      if (excludes.length && !/^\d{4}-\d{2}-\d{2}$/.test(task.end)) {
+        for (let day = from + DAY; day <= to; day += DAY) if (isExcluded(day)) to += DAY
+      }
       if (to < from) unread()
       task.from = from
       task.to = to
     }
   }
   if (tasks.some(k => k.to === undefined)) unread()
-  const lo = Math.min(...tasks.map(k => k.from!)), hi = Math.max(...tasks.map(k => k.to!), lo + DAY)
-  const [a, b] = [stamp(lo), stamp(hi)]
+  const lo = Math.min(...tasks.map(k => k.from!)), hi = Math.max(...tasks.map(k => k.to!), lo + (fmt.isDate ? DAY : 60_000))
+  const [a, b] = [fmt.show(lo), fmt.show(hi)]
   const label = (k: Task) => (k.section ? '  ' : '') + k.name
   const nameW = longest(tasks.map(label))
-  const span = (k: Task) => `${stamp(k.from!)} – ${stamp(k.to!)}`
+  const span = (k: Task) => `${fmt.show(k.from!)} – ${fmt.show(k.to!)}`
   const tagged = (k: Task) => { const g = k.tags.filter(x => x !== 'milestone'); return g.length ? ` [${g.join(', ')}]` : '' }
   // The bar takes what the frame, the names and the dates leave of the room, in steps of 10 so a resize keeps the cache.
   const W = Math.max(a.length + b.length + 3, Math.min(60, Math.floor(room / 10) * 10 - 7 - nameW - 4 - longest(tasks.map(k => span(k) + tagged(k)))))
@@ -144,14 +178,14 @@ function gantt(head: string, rows: Row[], room: number) {
     last = k.section
     const s = Math.min(W - 1, Math.floor((k.from! - lo) / (hi - lo) * W))
     const e = Math.min(W, Math.max(s + 1, Math.ceil((k.to! - lo) / (hi - lo) * W)))
-    const bar = k.tags.includes('milestone') ? ' '.repeat(s) + '◆' : ' '.repeat(s) + '█'.repeat(e - s)
+    const bar = k.tags.includes('milestone') ? ' '.repeat(s) + '◆' : k.tags.includes('vert') ? ' '.repeat(s) + '┆' : ' '.repeat(s) + '█'.repeat(e - s)
     out.push(`${pad(label(k), nameW)} │${pad(bar, W)}│ ${span(k)}${tagged(k)}`)
   }
   return out.join('\n')
 }
 
 function timeline(head: string, rows: Row[]) {
-  exact(head, /^timeline$/)
+  exact(head, /^timeline(\s+(LR|TD))?$/)
   const out: string[] = []
   let title: string | undefined, isOpen = false, periods = 0
   const flush = (events: string[]) => events.forEach((e, k) => out.push(`${k === events.length - 1 ? '└─' : '├─'} ${e}`))
@@ -220,7 +254,7 @@ const attrs = (rest: string, allowed: string[]) => {
 }
 const tidy = (...parts: (string | undefined | false)[]) => parts.filter(Boolean).join(' ')
 function gitGraph(head: string, rows: Row[]) {
-  if (head !== 'gitGraph' && head !== 'gitGraph:') unread()
+  exact(head, /^gitGraph(\s+(LR|TB|BT))?:?$/)
   const names = ['main'], events: Event[] = [{ kind: 'start', col: 0, label: 'main' }]
   const commits = new Map<string, { col: number, isMerge: boolean }>()
   let cur = 0
@@ -262,8 +296,9 @@ function gitGraph(head: string, rows: Row[]) {
       case 'cherry-pick': {
         const a = attrs(rest, ['id', 'parent', 'tag'])
         const from = commits.get(a.id ?? unread())
-        if (!from || from.isMerge || from.col === cur || a.parent !== undefined) unread()
-        events.push({ kind: 'pick', col: cur, label: tidy(`cherry-pick ${a.id}`, a.tag && `[${a.tag}]`) })
+        // A merge commit is picked by naming the parent it is taken from.
+        if (!from || from.col === cur || from.isMerge !== (a.parent !== undefined)) unread()
+        events.push({ kind: 'pick', col: cur, label: tidy(`cherry-pick ${a.id}`, a.parent && `(parent ${a.parent})`, a.tag && `[${a.tag}]`) })
         break
       }
       default: {
