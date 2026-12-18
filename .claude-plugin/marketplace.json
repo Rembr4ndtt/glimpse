@@ -9,7 +9,7 @@
       "name": "jendela",
       "source": {
         "source": "url",
-        "url": "https://github.com/Rembr4ndtt/pretty-chat.git",
+        "url": "https://github.com/Rembr4ndtt/jendela.git",
         "ref": "release"
       },
       "description": "Framed code, inline pictures, thumbnails and a side preview for Markdown and PDF"

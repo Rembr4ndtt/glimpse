@@ -1,6 +1,6 @@
 # Security
 
-Please report a vulnerability [privately on GitHub](https://github.com/Rembr4ndtt/pretty-chat/security/advisories/new), not in a public issue. Say what you did, what happened, and on which system.
+Please report a vulnerability [privately on GitHub](https://github.com/Rembr4ndtt/jendela/security/advisories/new), not in a public issue. Say what you did, what happened, and on which system.
 
 Only the latest version gets fixes, so update first and check that it still happens.
 
