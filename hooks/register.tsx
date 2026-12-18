@@ -196,18 +196,21 @@ const macRoot = async ($: EngineInterface) => {
   return `${base.replace(/\/$/, '')}/pretty-chat`
 }
 let tempDir: Promise<string> | undefined
-function temp($: EngineInterface) {
-  return (tempDir ??= (async () => {
+async function temp($: EngineInterface) {
+  const dir = await (tempDir ??= (async () => {
     if (!(await isMac($))) {
       const dir = await output($, ['mktemp', '-d', '/tmp/pretty-chat-XXXXXXXXXX'])
       if (!dir) throw new Error('no temp folder of your own')
       return dir
     }
     const pid = await output($, ['sh', '-c', 'echo $PPID'])
-    const dir = `${await macRoot($)}/${/^\d+$/.test(pid) ? pid : 'shared'}`
-    await $.process.run(['mkdir', '-p', '-m', '700', dir])
-    return dir
+    return `${await macRoot($)}/${/^\d+$/.test(pid) ? pid : 'shared'}`
   })())
+  // Checked before every write: once it is gone (a sweep, the system's cleaner), sips --out writes a file in its place and
+  // every later picture fails. Only a folder of this account's that is no link is kept; a file there is a past write's.
+  const made = await $.process.run(['sh', '-c', '[ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || { rm -f "$1" && mkdir -p "${1%/*}" && mkdir -m 700 "$1"; }', 'sh', dir])
+  if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'no temp folder of your own')
+  return dir
 }
 // On macOS: removes the folders of processes that are gone, as after a crash, and what older versions left loose.
 async function sweep($: EngineInterface) {
@@ -1229,7 +1232,7 @@ export const register: Register = (on, options) => {
     ownPastes.clear()
     // On macOS a plugin loaded anew takes the folder over.
     const goesOn = e.reason === 'clear' || e.reason === 'resume' || (e.reason === 'unload' && (await isMac($)))
-    if (!goesOn && tempDir) await temp($).then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
+    if (!goesOn && tempDir) await tempDir.then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
     else if (files.length) await $.process.run(['rm', '-f', ...files]).catch(() => undefined)
     return next(e)
   })
