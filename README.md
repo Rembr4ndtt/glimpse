@@ -4,7 +4,7 @@
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-89b4fa?style=flat-square" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/Claude%20Code-2.1.351-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.351">
+  <img src="https://img.shields.io/badge/Claude%20Code-2.1.352-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.352">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20%C2%B7%20WSL-89b4fa?style=flat-square" alt="macOS, Linux, Windows and WSL">
 </p>
 
@@ -169,7 +169,7 @@ Pictures need a terminal that can draw them:
 
 **Known limit:** in a session where almost every reply holds a picture, a fast scroll can jump now and then.
 
-pretty-chat is tested on **Claude Code 2.1.351**, and on 2.1.350 for Windows and WSL. Older versions may lack the plugin API it uses.
+pretty-chat is tested on **Claude Code 2.1.352** on macOS, Windows and WSL, and on 2.1.351 on Linux. Older versions may lack the plugin API it uses.
 
 ## Colors
 

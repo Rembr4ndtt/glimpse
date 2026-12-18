@@ -609,15 +609,15 @@ test('a reply knows which of its pictures Claude Code drew under a Read row earl
 })
 
 test('a click on a file link opens the preview only for what it draws; other files keep Claude Code\'s own view', async ($, on) => {
-  const text = '[plan](/w/plan.md) [code](/w/x.ts) [pic](/w/p.png) [doc](/w/My%20doc.pdf) [web](https://x.dev)'
-  expect(pressable(linkable(text), true)).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf'])
-  expect(pressable(linkable(text), false)).toEqual(['file:///w/plan.md'])
+  const text = '[plan](/w/plan.md) [code](/w/x.ts) [pic](/w/p.png) [doc](/w/My%20doc.pdf) [flow](/w/f.mmd) [web](https://x.dev)'
+  expect(pressable(linkable(text), true)).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf', 'file:///w/f.mmd'])
+  expect(pressable(linkable(text), false)).toEqual(['file:///w/plan.md', 'file:///w/f.mmd'])
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('state.get', () => ({ value: { value: undefined, version: 0 } }))
   const ui = await $.ui.mount({
     plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'k1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text, isFirstOfReply: true, onScreen: { first: 0, last: 1 } },
   } as never)
-  expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf'])
+  expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf', 'file:///w/f.mmd'])
   await ui.unmount()
 })
