@@ -351,6 +351,17 @@ test('Claude is told how to show a file, last and only where a terminal draws', 
   expect(showing(false)).not.toContain('![')
 })
 
+test('under Remote Control Claude sends files with SendUserFile, since claude.ai and the app open no local path', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('prompt.compose', () => ({ sections: [] }))
+  // Measured on 2.1.352: a claude.ai viewer adds no surface, and Claude Code offers SendUserFile only while Remote Control is on.
+  const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: ['Read', 'SendUserFile'], outputStyle: null, traits: [] })
+  expect(told.sections.map(s => s.id)).toEqual(['pretty-chat:showing-files'])
+  const text = told.sections[0]!.text
+  expect(text).toContain('SendUserFile')
+  expect(text).not.toContain('](/')
+})
+
 test('a Markdown file is cut into what the preview draws, its wrapped lines joined', () => {
   const kinds = (md: string) => pieces(md).map(p => p.kind)
   expect(kinds('# A `b`\n\none\ntwo\n- x\n  y\n\n| a | b |\n|---|:-:|\n| 1 | 2 \\| 3 |\n\n```ts\n# no\n```\n- [x] done\n- [ ] not\n  yet\n***'))
