@@ -9,7 +9,7 @@ What the tests can't see: how it looks and reacts in a real terminal. Run these 
 | 3 | Scroll to the tables in that preview | No table is wider than the pane | all |
 | 4 | Press `c`, `p`, then `Esc` | The path is copied, shown, and the preview closes | all |
 | 5 | While Claude works, open a preview and press `Esc` | The preview closes and Claude keeps working | all |
-| 6 | Ask Claude to show a PNG, then an SVG | Each picture is in the reply; a click opens it larger | macOS, Linux (SVG needs rsvg-convert) |
+| 6 | Ask Claude to show a PNG, then an SVG | Each picture is in the reply; a click opens it larger | macOS, Linux (an SVG with only a viewBox needs rsvg-convert) |
 | 7 | Open a PDF and press `]` | The second page shows | macOS, Linux |
 | 8 | Open an audio file and press `space` twice | It plays, then stops | macOS, Linux |
 | 9 | Paste three pictures | Three thumbnails in the order you pasted them | macOS |

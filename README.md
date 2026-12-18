@@ -54,7 +54,7 @@ sudo apt install wl-clipboard    # Shift+C on Wayland; xclip on X11
 sudo apt install librsvg2-bin    # SVG pictures (rsvg-convert), optional
 ```
 
-Without ffmpeg, pictures and those files stay links. Without rsvg-convert, SVG files stay links.
+Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpeg draws an SVG that states its width and height; any other SVG stays a link.
 
 ## What you get
 

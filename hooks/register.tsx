@@ -159,16 +159,25 @@ const isMac = async ($: EngineInterface) => (await platform($)) === 'macos'
 // Looked up once, when the session starts: a program started while something is drawn is stopped when that drawing is done.
 // Reading the answer makes whatever was drawn before it came draw again.
 const hasFfmpeg = atom({ plugin: 'pretty-chat', key: 'hasFfmpeg' } as const, false)
-// ffmpeg draws an SVG at the size it says, if at all (Ubuntu's made one with only a viewBox 100 × 100): Linux draws SVG
-// with rsvg-convert, where it is installed. sips on macOS reads it.
+// sips on macOS reads SVG. Linux draws it with rsvg-convert where it is installed, else with ffmpeg where it has librsvg, as
+// Ubuntu's does; that one gets an SVG right only when it states its width and height (one with only a viewBox came out
+// 2400 × 100), so any other stays a link.
 const hasRsvg = atom({ plugin: 'pretty-chat', key: 'hasRsvg' } as const, false)
 async function hasDrawing($: EngineInterface) {
   const on = await platform($)
   return on === 'linux' ? read($, hasFfmpeg) : on === 'macos'
 }
-const drawsSvg = async ($: EngineInterface) => (await platform($)) !== 'linux' || read($, hasRsvg)
+async function drawsSvg($: EngineInterface, path: string) {
+  if ((await platform($)) !== 'linux' || (await read($, hasRsvg))) return true
+  return statesSize(await $.fs.read(path, { length: 16_384 }).catch(() => ''))
+}
+// Whether an SVG's own tag gives its width and height in absolute units, not in % or em, nor only as a viewBox.
+export const statesSize = (svg: string) => {
+  const tag = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? ''
+  return ['width', 'height'].every(name => new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*[\\d.]+\\s*(px|pt|pc|in|cm|mm)?\\s*\\1`).test(tag))
+}
 // Whether the picture, video or audio file at `path` is drawn here.
-const draws = async ($: EngineInterface, path: string) => (await hasDrawing($)) && (!SVG.test(path) || (await drawsSvg($)))
+const draws = async ($: EngineInterface, path: string) => (await hasDrawing($)) && (!SVG.test(path) || (await drawsSvg($, path)))
 let isSearched = false
 async function findFfmpeg($: EngineInterface) {
   if (isSearched || (await platform($)) !== 'linux') return
@@ -335,8 +344,8 @@ async function pixels($: EngineInterface, file: string): Promise<Shape | undefin
     return width && height ? asDrawn(file, { width, height }) : undefined
   }
   if (!SVG.test(file)) return byName($, file, name => probed($, name))
-  if (!(await drawsSvg($))) return undefined
-  // rsvg-convert says no size: a small drawing of it gives its shape.
+  if (!(await drawsSvg($, file))) return undefined
+  // Neither rsvg-convert nor ffmpeg tells an SVG's shape right: a small drawing of it does.
   const png = `${await temp($)}/svg-${Date.now()}-${Math.random().toString(36).slice(2)}.png`
   try {
     await scaled($, file, 240, png)
@@ -362,8 +371,10 @@ async function byName<T>($: EngineInterface, file: string, use: (name: string) =
 // `source` as a PNG at `to`, its long side `long` pixels.
 async function scaled($: EngineInterface, source: string, long: number, to: string) {
   const made = (await isMac($)) ? await $.process.run(['sips', '-s', 'format', 'png', '-Z', String(long), source, '--out', to])
-    : SVG.test(source) ? await $.process.run(['rsvg-convert', '-w', String(long), '-h', String(long), '-a', '-o', to, source])
-    : await byName($, source, name => $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', name, '-frames:v', '1', '-vf', `scale=${long}:${long}:force_original_aspect_ratio=decrease:flags=lanczos`, to]))
+    : SVG.test(source) && (await read($, hasRsvg)) ? await $.process.run(['rsvg-convert', '-w', String(long), '-h', String(long), '-a', '-o', to, source])
+    // ffmpeg draws an SVG `long` wide, from the SVG itself, then fits it.
+    // shortcut: a tall SVG is drawn taller than `long` first; pass its shape in if very tall ones prove slow.
+    : await byName($, source, name => $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', ...(SVG.test(source) ? ['-width', String(long)] : []), '-i', name, '-frames:v', '1', '-vf', `scale=${long}:${long}:force_original_aspect_ratio=decrease:flags=lanczos`, to]))
   if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'could not read the image')
 }
 // A PNG says its size in its first 24 bytes: quick enough for a reply drawn before it was measured.
@@ -1004,9 +1015,10 @@ export function wrapped(widths: number[], columns: number) {
 async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>) {
   const hasPictures = await hasDrawing($)
   const all = blocks(e.props.text, C === PALETTES.theme)
-  const hasSvg = hasPictures && all.some(p => p.kind === 'image' && SVG.test(p.path)) && (await drawsSvg($))
+  const svgs = hasPictures ? all.flatMap(p => (p.kind === 'image' && SVG.test(p.path) ? [p.path] : [])) : []
+  const drawnSvgs = new Set(await Promise.all(svgs.map(async f => ((await drawsSvg($, f)) ? f : ''))))
   const parts = all.map(p =>
-    p.kind === 'image' && !(hasPictures && (hasSvg || !SVG.test(p.path))) ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
+    p.kind === 'image' && !(hasPictures && (!SVG.test(p.path) || drawnSvgs.has(p.path))) ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
   if (parts.every(p => p.kind === 'markdown' && !hasLocal(p.text))) return undefined
   const ui = $.ui.resolve(e)
   const { Box, Text, Markdown, Button, Image } = ui
