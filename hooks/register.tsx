@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
+import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
@@ -710,12 +711,18 @@ const WORD = /[\p{L}\p{N}_]+/gu
 const WIDE = /[\p{Extended_Pictographic}\p{M}\u{1F1E6}-\u{1F1FF}\u200B-\u200F\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]/u
 // shortcut: kept for the session, a few hundred bytes a diagram; cap it if sessions hold thousands.
 const diagrams = new Map<string, string>()
-export function diagram(source: string) {
-  let art = diagrams.get(source)
+// `room` only sizes a gantt, in steps of 10 so that a resize doesn't fill the cache.
+export function diagram(source: string, room = 80) {
+  const key = /gantt/.test(source) ? `${Math.floor(room / 10)}\n${source}` : source
+  let art = diagrams.get(key)
   if (art !== undefined) return art
   art = ''
   // It counts each character as one cell, so one of these would push its box out of line.
-  if (!WIDE.test(source)) try {
+  const isWide = WIDE.test(source)
+  // The types it doesn't draw: charts.ts draws seven of them, and gives '' where one can't be read whole.
+  const own = isWide ? undefined : chart(source, Math.floor(room / 10) * 10)
+  if (own !== undefined) art = own
+  else if (!isWide) try {
     // Its parser reads `A-->B` as one node `A--` and drops B: a space before the arrow, outside any label, keeps them apart.
     const spaced = source.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
     art = renderMermaidASCII(spaced, { colorMode: 'none', paddingY: 1 }).split('\n').map(l => l.trimEnd()).join('\n')
@@ -728,7 +735,7 @@ export function diagram(source: string) {
   } catch {
     art = ''
   }
-  diagrams.set(source, art)
+  diagrams.set(key, art)
   return art
 }
 
@@ -764,7 +771,7 @@ xhtml xjb xl xls xlsx xml xpath xq xqm xquery xsd xsl yaml yml zep zephir zone z
 function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, source: string, language: string | undefined, key: string, id: string, isDone: boolean, code: JSX.Element, icon: string, room: number) {
   const { Box, Button, Text } = ui
   // A diagram where it fits: the frame and the copy icon take 7 columns.
-  const art = language?.toLowerCase() === 'mermaid' ? diagram(source) : ''
+  const art = language?.toLowerCase() === 'mermaid' ? diagram(source, room) : ''
   const isDrawn = !!art && Math.max(...art.split('\n').map(l => l.length)) + 7 <= room
   return (
     <Box key={`${key}-row`} flexDirection="column-reverse" alignSelf="flex-start">

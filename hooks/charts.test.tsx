@@ -66,7 +66,7 @@ test('a gitGraph is drawn with one column per branch', () => {
   has(art, 'main', 'develop', 'init', 'feat', 'v0.1', 'm1', 'more')
   expect(art.split('\n').filter(l => l.includes('●')).length).toBe(6)
   expect(art).toMatch(/├─╮ +branch develop/)
-  expect(art).toMatch(/●─╯ +merge develop/)
+  expect(art).toMatch(/●─┤ +merge develop/)
   falls(
     'gitGraph\n  commit\n  rebase main',
     'gitGraph\n  checkout nope',
@@ -103,10 +103,10 @@ test('a quadrantChart is drawn as a box with points', () => {
   expect(row('Campaign A')).toBeLessThan(row('Campaign B'))
   expect(art.split('\n')[row('Need to promote')]!.indexOf('Need')).toBeLessThan(art.split('\n')[row('We should expand')]!.indexOf('We should'))
   // Names that would overlap are listed under the box with their coordinates.
-  const crowded = diagram(`${head}  Campaign A: [0.3, 0.6]\n  Campaign B: [0.31, 0.6]`)
-  has(crowded, 'Campaign A', 'Campaign B', '(0.3, 0.6)', '(0.31, 0.6)')
-  expect(crowded.split('\n').filter(l => l.includes('●')).length).toBeGreaterThanOrEqual(2)
-  expect(crowded).not.toMatch(/● Campaign A/)
+  const crowded = diagram(`${head}  Campaign A: [0.3, 0.6]\n  Campaign B: [0.3, 0.62]`)
+  has(crowded, 'Campaign A', 'Campaign B', '(0.3, 0.6)', '(0.3, 0.62)')
+  expect(crowded.split('\n').filter(l => l.includes('●')).length).toBeGreaterThanOrEqual(1)
+  expect(crowded).not.toMatch(/● Campaign A|Campaign A ●/)
   falls(`${head}  A: [1.5, 0.2]`, `${head}  A: [0.2]`, `${head}  nonsense line`, 'quadrantChart\n  A: [0.5, 0.5] shape: round', 'quadrantChart\n  x-axis')
 })
 
