@@ -4,7 +4,7 @@ pretty-chat runs inside Claude Code and leans on how it behaves. When something 
 
 ## Start here
 
-Every Monday, and by hand from the Actions tab, the `Test` workflow runs these checks against the newest Claude Code on Linux, macOS and Windows; its summary names the version. A red run is the cue to read this page.
+Every day, and by hand from the Actions tab, the `Test` workflow runs these checks against the newest Claude Code on Linux, macOS and Windows; its summary names the version. A red run is the cue to read this page.
 
 1. `claude --version`, then `claude plugin validate .` and `claude plugin test`. They catch a changed plugin API.
 2. `claude --plugin-dir . --debug-file debug.txt`, do what fails, then search `debug.txt` for `pretty-chat`. A hook that was skipped or refused says why.
