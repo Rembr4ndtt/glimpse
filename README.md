@@ -51,9 +51,10 @@ On Linux, pictures need ffmpeg too. On Ubuntu and Debian:
 sudo apt install ffmpeg          # pictures, video and audio
 sudo apt install poppler-utils   # PDF
 sudo apt install wl-clipboard    # Shift+C on Wayland; xclip on X11
+sudo apt install librsvg2-bin    # SVG pictures (rsvg-convert), optional
 ```
 
-Without ffmpeg, pictures and those files stay links.
+Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpeg draws an SVG that states its width and height; any other SVG stays a link.
 
 ## What you get
 
@@ -63,7 +64,7 @@ Without ffmpeg, pictures and those files stay links.
 
 ### Pictures right in the reply
 
-A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. Video shows a still frame, audio a waveform with a play button. Click any of them to open it larger beside the chat.
+A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work; an SVG is drawn as large as its place, whatever size it says. Video shows a still frame, audio a waveform with a play button. Click any of them to open it larger beside the chat.
 
 ![Claude answers with a chart drawn in the reply; a click opens it larger beside the chat](docs/inline.gif)
 
@@ -180,7 +181,7 @@ Run `/config` and set pretty-chat's **Palette**:
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder.
-- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs.
+- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `rsvg-convert`, if installed, draws SVG files, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs.
 - **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`.
 
 ## Troubleshooting

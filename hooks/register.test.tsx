@@ -235,6 +235,106 @@ test('a picture passing by in a scroll keeps its place, without being converted'
   await ui.unmount()
 })
 
+test('an SVG is drawn as a picture as large as its place, whatever size it says, and in the preview', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/logo.svg'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  // sips reads the size an SVG says it has: here a tiny 40 × 20.
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/a/logo.svg\n  pixelWidth: 40.000\n  pixelHeight: 20.000', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: '![Logo](/a/logo.svg)' }] }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+  for (const isFullscreen of [true, false]) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `s${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
+      props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
+    } as never)
+    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 56, rows: 13 })
+    await ui.unmount()
+  }
+  const pane = await $.ui.mount({
+    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
+  await pane.unmount()
+})
+
+test('on Linux an SVG is drawn with rsvg-convert, and stays a link where it is missing', async ($, on) => {
+  let hasRsvg = false
+  const ran: string[][] = []
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => {
+    const key = (e as { key?: string }).key
+    if (key === 'preview') return { value: { value: { shape: 'preview-1', value: { tabs: ['/a/logo.svg'], active: 0, showPath: false } }, version: 1 } } as never
+    return { value: { value: key === 'hasFfmpeg' ? true : key === 'hasRsvg' ? hasRsvg : undefined, version: 1 } } as never
+  })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/pretty-chat-x7Kq' : 'width=240\nheight=120', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  for (hasRsvg of [false, true]) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `r${hasRsvg}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
+    } as never)
+    expect(!!(await ui.find({ type: 'Image' }))).toBe(hasRsvg)
+    if (!hasRsvg) expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe('[Logo](file:///a/logo.svg)')
+    await ui.unmount()
+    const pane = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+      props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    })
+    expect(!!(await pane.find({ type: 'Image' }))).toBe(hasRsvg)
+    if (!hasRsvg) expect(await pane.find({ type: 'Text', text: /no preview here/ })).toBeDefined()
+    await pane.unmount()
+  }
+  // ffmpeg reads no SVG: only rsvg-convert is given one.
+  const given = ran.filter(c => c.includes('/a/logo.svg')).map(c => c[0])
+  expect(given.length > 0).toBe(true)
+  expect(given.filter(p => p !== 'rsvg-convert')).toEqual([])
+})
+
+test('on Linux without rsvg-convert, ffmpeg draws an SVG that states its size; one with only a viewBox stays a link', async ($, on) => {
+  const ran: string[][] = []
+  const files: Record<string, string> = {
+    '/a/sized.svg': '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="460.8pt" height="345.6pt" viewBox="0 0 460.8 345.6">',
+    '/a/box.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" stroke-width="2">',
+  }
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/pretty-chat-x7Kq' : 'width=240\nheight=180', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  // On Windows the engine hands fs.read the path as C:\a\sized.svg.
+  on('fs.read', (_, e) => ({ value: e.as === 'bytes' ? { base64: '' } : files[e.path.replace(/^[A-Za-z]:/, '').replaceAll('\\', '/')] ?? '' }) as never)
+  for (const [path, isDrawn] of [['/a/sized.svg', true], ['/a/box.svg', false]] as const) {
+    const ui = await $.ui.mount({
+      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: path, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: `![Chart](${path})`, isFirstOfReply: true },
+    } as never)
+    expect(!!(await ui.find({ type: 'Image' }))).toBe(isDrawn)
+    if (!isDrawn) expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe(`[Chart](file://${path})`)
+    await ui.unmount()
+  }
+  // ffmpeg draws the SVG itself at the size it is shown, not at its stated size, and never the one with only a viewBox.
+  const given = ran.filter(c => c.some(w => w.endsWith('.svg')))
+  expect(given.length > 0).toBe(true)
+  expect(given.filter(c => c[0] !== 'ffmpeg' || !c.includes('-width') || c.includes('/a/box.svg'))).toEqual([])
+})
+
 test('a picture fills the place it has in its own shape, and lines that wrap are counted', () => {
   const cell = { width: 16, height: 32 }
   expect(inCells({ width: 1600, height: 800 }, { width: 50, height: 40 }, cell)).toEqual({ width: 50, height: 13 })
