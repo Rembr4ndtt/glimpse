@@ -230,7 +230,7 @@ test('a picture passing by in a scroll keeps its place, without being converted'
     plugin: 'jendela', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
   } as never)
-  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ source: { width: 1, height: 1 }, columns: 43, rows: 20 })
+  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ source: { width: 1, height: 1 }, columns: 15, rows: 7 })
   expect(ran.filter(c => !c.startsWith('sips -g'))).toEqual([])
   await ui.unmount()
 })
@@ -255,7 +255,7 @@ test('an SVG is drawn as a picture as large as its place, whatever size it says,
       plugin: 'jendela', component: 'AssistantMessage', requestId: `s${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
       props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
     } as never)
-    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 56, rows: 13 })
+    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 20, rows: 5 })
     await ui.unmount()
   }
   const pane = await $.ui.mount({
@@ -619,5 +619,40 @@ test('a click on a file link opens the preview only for what it draws; other fil
     props: { text, isFirstOfReply: true, onScreen: { first: 0, last: 1 } },
   } as never)
   expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf', 'file:///w/f.mmd'])
+  await ui.unmount()
+})
+
+test('reply pictures are small thumbnails side by side; a click enlarges one, its file name opens the preview', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  const opened: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('ui.open', (_, e) => { opened.push((e as { id: string }).id); return { value: undefined } as never })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  // The first 24 bytes of a 1000 × 1000 PNG.
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
+  // The test has no engine to draw the row again when its state changes, so each look mounts it anew.
+  const mount = () => $.ui.mount({
+    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'u1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    props: { text: '![A](/a/one.png)\n\n![B](/a/two.png)', isFirstOfReply: true },
+  } as never)
+  let ui = await mount()
+  const sizes = async () => { await ui.unmount(); ui = await mount(); return (await ui.findAll({ type: 'Image' })).map(i => [i.props.columns, i.props.rows]) }
+  expect(await sizes()).toEqual([[15, 7], [15, 7]])
+  await ui.press({ key: 'img-0' })
+  expect(await sizes()).toEqual([[30, 14], [15, 7]])
+  await ui.press({ key: 'img-0' })
+  expect(await sizes()).toEqual([[15, 7], [15, 7]])
+  expect(opened).toEqual([])
+  await ui.press({ key: 'name-1' })
+  expect(opened).toEqual(['preview'])
   await ui.unmount()
 })

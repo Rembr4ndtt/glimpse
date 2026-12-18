@@ -22,6 +22,8 @@ const PANE = 'preview'
 const copied = atom({ plugin: 'jendela', key: 'copied' } as const, '')
 // The audio file playing now, '' when none.
 const playing = atom({ plugin: 'jendela', key: 'playing' } as const, '')
+// The reply picture shown twice as large, as `requestId:index`; '' when none.
+const enlarged = atom({ plugin: 'jendela', key: 'enlarged' } as const, '')
 // The files open in the preview pane, as tabs.
 const preview = atom({ plugin: 'jendela', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
 // The PDF page shown, and the active file's modification time: a save redraws the pane.
@@ -293,6 +295,9 @@ const CELL: Shape = { width: 16, height: 34 }
 // A picture in a reply: at most 56 columns by 20 rows.
 const PLACE: Shape = { width: 56, height: 20 }
 const INLINE: Shape = { width: PLACE.width * CELL.width, height: PLACE.height * CELL.height }
+// A picture in a reply is as small as Claude Code's own thumbnail, and twice that once clicked.
+const THUMB: Shape = { width: 20, height: 7 }
+const LARGE: Shape = { width: THUMB.width * 2, height: THUMB.height * 2 }
 // The columns and rows a picture takes in a place of at most `max` cells: its shape kept, and never larger than it is.
 export function inCells(picture: Shape, max: Shape, cell = CELL): Shape {
   const scale = Math.min(1, (max.width * cell.width) / picture.width, (max.height * cell.height) / picture.height)
@@ -1188,6 +1193,8 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   const done = hasCode ? await read($, copied) : ''
   const icon = hasCode ? await copyIcon($) : ''
   const nowPlaying = parts.some(p => p.kind === 'image' && AUDIO.test(p.path)) ? await read($, playing) : ''
+  const isThumb = (p?: Block) => p?.kind === 'image' && !AUDIO.test(p.path) && !VIDEO.test(p.path)
+  const large = parts.some(isThumb) ? await read($, enlarged) : ''
   const width = Math.max(20, (e.viewport?.columns ?? 80) - 6)
   const fence = (text: string, key: string) => {
     const m = /^```(\S*)[^\n]*\n?([\s\S]*?)\n?```[^\n]*$/.exec(text)
@@ -1201,7 +1208,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       {s.map(p => (p.kind === 'bold' ? <Text bold color={C.bold}>{p.text}</Text> : p.kind === 'code' ? <Text color={C.code}>{p.text}</Text> : p.text))}
     </Text>
   )
-  // Inline pictures, as Codex draws `![alt](path)`; a click opens the preview pane.
+  // Inline pictures, as Claude Code draws its own: a click enlarges one, its file name opens the preview pane.
   // Share the tree's 2 MiB among the reply's pictures, with a little room for everything else.
   const budget = Math.floor(WHOLE / Math.max(1, parts.filter(p => p.kind === 'image').length))
   const paths = parts.flatMap(p => (p.kind === 'image' ? [p.path] : []))
@@ -1258,33 +1265,49 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
             <Text> {p.alt || p.path.split('/').pop()}</Text>
             <Text dimColor>{lengths.get(p.path) ? ` · ${lengths.get(p.path)}` : ''}</Text>
           </Box>
-          <Text dimColor>{` ${where}`}</Text>
+          <Box key={`audio-${i}-name`}>{name(p.path, where, i)}</Box>
           <Box paddingLeft={1}>{drawn(picture, card - 6, Math.max(2, Math.round(((card - 6) * picture.height) / picture.width / 2)), p.path, i)}</Box>
         </Box>
       )
     }
-    const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width), height: PLACE.height })
-    // A button starts one column in; the picture lines up with the text.
-    const thumb = (
-      <Box marginLeft={-1}>
-        <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={() => openPreview($, p.path)}>
+    if (VIDEO.test(p.path)) {
+      // A video is a still frame here; its button plays it in the system's own player.
+      const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width), height: PLACE.height })
+      return (
+        <Box flexDirection="column">
           {drawn(picture, columns, rows, p.alt || p.path, i)}
-        </Button>
-      </Box>
-    )
-    if (!VIDEO.test(p.path)) return thumb
-    // A video is a still frame here; its button plays it in the system's own player.
-    return (
-      <Box flexDirection="column">
-        {thumb}
-        <Box key={`play-${i}-row`}>
-          <Button key={`play-${i}`} plain onPress={async () => { await openFile($, p.path) }}>
-            <Text color={C.link}> ▶ Open </Text>
-          </Button>
+          <Box key={`play-${i}-row`} marginLeft={-1} flexDirection="row">
+            <Button key={`play-${i}`} plain onPress={async () => { await openFile($, p.path) }}>
+              <Text color={C.link}> ▶ Open </Text>
+            </Button>
+            {name(p.path, p.path.split('/').pop()!, i)}
+          </Box>
         </Box>
+      )
+    }
+    const id = `${e.requestId}:${i}`
+    const max = large === id ? LARGE : THUMB
+    const { width: columns, height: rows } = inCells(picture, { width: Math.min(max.width, width - 2), height: max.height })
+    // A button starts one column in; the picture lines up with its frame.
+    return (
+      <Box flexDirection="column" marginRight={1}>
+        <Box borderStyle="single" borderColor={C.frame} width={columns + 2}>
+          <Box marginLeft={-1}>
+            <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={() => update($, enlarged, v => (v === id ? '' : id))}>
+              {drawn(picture, columns, rows, p.alt || p.path, i)}
+            </Button>
+          </Box>
+        </Box>
+        <Box key={`name-${i}-row`} marginLeft={-1} width={columns + 3}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
       </Box>
     )
   }
+  // The file name under a picture, as a link: it opens the preview pane.
+  const name = (path: string, label: string, i: number) => (
+    <Button key={`name-${i}`} plain label={path} onPress={() => openPreview($, path)}>
+      <Text color={C.link} wrap="truncate-middle">{label}</Text>
+    </Button>
+  )
   const markdown = (text: string, i: number) =>
     hasLocal(text) ? (
       <Markdown key={`md-${i}`} text={linkable(text)} pressableLinks={pressable(linkable(text), hasPictures)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
@@ -1296,9 +1319,12 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     <Box flexDirection="row" marginTop={1}>
       <Box width={2} flexShrink={0}><Text color="text-primary">{e.props.isFirstOfReply ? '●' : ' '}</Text></Box>
       <Box flexDirection="column" flexGrow={1}>
-        {parts.map((p, i) => (
+        {parts.map((p, i) => isThumb(p) && isThumb(parts[i - 1]) ? undefined : (
           <Box marginTop={i ? 1 : 0} flexDirection="column">
-            {p.kind === 'image' ? image(p, i)
+            {isThumb(p) ? (
+              // Pictures one after another stand side by side, as Claude Code's own do.
+              <Box flexDirection="row" flexWrap="wrap">{parts.map((q, j) => (j >= i && parts.slice(i, j + 1).every(isThumb) && q.kind === 'image' ? image(q, j) : undefined))}</Box>
+            ) : p.kind === 'image' ? image(p, i)
               : p.kind === 'markdown' ? (
                 p.text.startsWith('```') ? fence(p.text, `copy-${i}`) : markdown(p.text, i)
               ) : p.kind === 'para' ? line(p.spans) : p.items.map(item => (
