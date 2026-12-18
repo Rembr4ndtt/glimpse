@@ -586,7 +586,8 @@ test('Claude Code draws its thumbnails in Ghostty and kitty, inside tmux too, wh
   expect(drawsOwnThumbnails({ ...ghostty, program: '', term: 'xterm-kitty' })).toBe(true)
   expect(drawsOwnThumbnails({ ...ghostty, isTmux: true, program: 'tmux', term: 'tmux-256color', client: 'xterm-ghostty' })).toBe(true)
   expect(drawsOwnThumbnails({ ...ghostty, isTmux: true, program: 'tmux', term: 'tmux-256color', client: 'xterm-256color' })).toBe(false)
-  expect(drawsOwnThumbnails({ ...ghostty, isRemote: true })).toBe(false)
+  expect(drawsOwnThumbnails({ ...ghostty, isRemote: true, program: '', term: 'xterm-ghostty' })).toBe(true)
+  expect(drawsOwnThumbnails({ ...ghostty, isRemote: true, program: '', term: 'xterm-256color' })).toBe(false)
   expect(drawsOwnThumbnails({ ...ghostty, program: 'iTerm.app', term: 'xterm-256color' })).toBe(false)
 })
 

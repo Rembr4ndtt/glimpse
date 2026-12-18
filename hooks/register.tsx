@@ -274,10 +274,10 @@ async function learnTerminal($: EngineInterface) {
 }
 // Inside tmux the terminal attached is tmux's to say.
 export const drawsOwnThumbnails = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string; client: string }) =>
-  !t.isRemote && (t.program === 'ghostty' || /ghostty|kitty/.test(t.isTmux ? t.client : t.term))
+  (!t.isRemote && t.program === 'ghostty') || /ghostty|kitty/.test(t.isTmux ? t.client : t.term)
 // Claude Code draws thumbnails of pictures itself in fullscreen, in Ghostty and kitty, unless CLAUDE_CODE_IMAGE_THUMBNAILS is
 // 0: of pasted ones since 2.1.346, of ones Claude reads since 2.1.347 (measured on 2.1.352). There jendela draws neither.
-// shortcut: over ssh it can't tell the terminal and keeps its own; measure there if they show twice.
+// Over ssh TERM_PROGRAM stays behind but TERM comes along, and Claude Code draws its thumbnails there too (measured).
 type Own = { version: string; setting: string; isGhosttyOrKitty: boolean }
 let own: Own = { version: '', setting: '', isGhosttyOrKitty: false }
 const PASTED_SINCE = '2.1.346'
