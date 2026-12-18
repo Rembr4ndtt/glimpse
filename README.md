@@ -65,6 +65,8 @@ Without ffmpeg, pictures and those files stay links.
 
 A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. Video shows a still frame, audio a waveform with a play button. Click any of them to open it larger beside the chat.
 
+When Claude read the picture earlier in the same answer, Claude Code may already show it under the Read row. Then the reply holds a link to it instead of a second copy.
+
 ![Claude answers with a chart drawn in the reply; a click opens it larger beside the chat](docs/inline.gif)
 
 You don't have to ask for it. pretty-chat adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
@@ -81,11 +83,15 @@ A `mermaid` block is drawn as a diagram in box lines. Where it would not fit, or
 
 Paste or drop several pictures and check them before you send. Click one to see it large; `Shift+C` copies it.
 
+Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. pretty-chat leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen.
+
 ![Three pasted pictures show as thumbnails; one is opened large and copied](docs/thumbnails.gif)
 
 ### Markdown, rendered
 
-Click a link to a local file in a reply, or run `/preview <path>`. The preview follows the file: save it and the new version shows. Pictures and PDFs do the same.
+Click a link to a Markdown file, a picture, a PDF, a video or an audio file in a reply, or run `/preview <path>`. The preview follows the file: save it and the new version shows. Pictures and PDFs do the same.
+
+A link to any other file, such as code, is left to Claude Code. In fullscreen, in a git repository and a window at least 110 columns wide, it shows the file beside the chat with line numbers.
 
 Tables are fitted to the pane, check lists get real boxes, code gets the same frame and copy icon as in a reply, and links to files beside it open in a new tab.
 
@@ -177,10 +183,10 @@ Run `/config` and set pretty-chat's **Palette**:
 - **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. You can read it in [`register.tsx`](hooks/register.tsx) (`showing`) and turn it off in `/config`.
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, pretty-chat reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
-- **Clipboard:** read once when a new `[Image #n]` appears, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
+- **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where pretty-chat shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
-- **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder.
-- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs.
+- **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached.
+- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs, and inside tmux `tmux` says which terminal is attached.
 - **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`.
 
 ## Troubleshooting

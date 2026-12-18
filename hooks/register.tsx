@@ -238,9 +238,27 @@ type Picture = Shape & { png: string; file?: string }
 let isDirect = false
 async function learnTerminal($: EngineInterface) {
   if (!(await hasDrawing($))) return
-  const [tmux, pane, ssh, program, term] = await Promise.all(['TMUX', 'TMUX_PANE', 'SSH_CONNECTION', 'TERM_PROGRAM', 'TERM'].map(async name => (await $.process.run(['printenv', name])).stdout.trim()))
-  isDirect = opensFiles({ isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' })
+  const [tmux, pane, ssh, program, term, setting] = await Promise.all(['TMUX', 'TMUX_PANE', 'SSH_CONNECTION', 'TERM_PROGRAM', 'TERM', 'CLAUDE_CODE_IMAGE_THUMBNAILS'].map(async name => (await $.process.run(['printenv', name])).stdout.trim()))
+  const at = { isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' }
+  isDirect = opensFiles(at)
+  const client = at.isTmux ? await output($, ['tmux', 'display-message', '-p', '#{client_termname}']).catch(() => '') : ''
+  // Last: where it fails, as in the test kit, which has no version(), the rest is learned.
+  const { version, base } = await $.session.version()
+  own = { version: base ?? version, setting: setting ?? '', isGhosttyOrKitty: drawsOwnThumbnails({ ...at, client }) }
 }
+// Inside tmux the terminal attached is tmux's to say.
+export const drawsOwnThumbnails = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string; client: string }) =>
+  !t.isRemote && (t.program === 'ghostty' || /ghostty|kitty/.test(t.isTmux ? t.client : t.term))
+// Claude Code draws thumbnails of pictures itself in fullscreen, in Ghostty and kitty, unless CLAUDE_CODE_IMAGE_THUMBNAILS is
+// 0: of pasted ones since 2.1.346, of ones Claude reads since 2.1.347 (measured on 2.1.352). There pretty-chat draws neither.
+// shortcut: over ssh it can't tell the terminal and keeps its own; measure there if they show twice.
+type Own = { version: string; setting: string; isGhosttyOrKitty: boolean }
+let own: Own = { version: '', setting: '', isGhosttyOrKitty: false }
+const PASTED_SINCE = '2.1.346'
+const READ_SINCE = '2.1.347'
+const release = (v: string) => v.split('.').reduce((n, part) => n * 10_000 + (parseInt(part, 10) || 0), 0)
+export const drawsThumbnails = (cc: Own, isFullscreen: boolean, since: string) =>
+  isFullscreen && cc.isGhosttyOrKitty && cc.setting !== '0' && release(cc.version) >= release(since)
 export const opensFiles = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string }) =>
   !t.isTmux && !t.isRemote && (t.program === 'ghostty' || /ghostty|kitty/.test(t.term))
 const sourceOf = (p: Picture) => (p.file ? { file: p.file, format: 'png' as const } : p.png ? { png: p.png } : { rgba: 'AAAAAA==', width: 1, height: 1 })
@@ -630,8 +648,10 @@ const resolving = new Set<number>()
 let looking: Promise<unknown> = Promise.resolve()
 // Counts prompts sent: a lookup that ends after its prompt was sent has no strip to join.
 let sent = 0
+// Whether the prompt was last drawn in fullscreen: where Claude Code shows pasted pictures there, none is looked up.
+let isPromptFullscreen = false
 async function syncPasted($: EngineInterface, draft: string) {
-  if (!(await isMac($))) return
+  if (!(await isMac($)) || drawsThumbnails(own, isPromptFullscreen, PASTED_SINCE)) return
   const tokens = [...draft.matchAll(/\[Image #(\d+)\]/g)].map(m => Number(m[1]))
   const list = await read($, pasted)
   const fresh = tokens.filter(n => !list.some(x => x.n === n) && !resolving.has(n))
@@ -971,11 +991,75 @@ export function wrapped(widths: number[], columns: number) {
   return lines
 }
 
+// Claude Code draws a picture Claude reads as a thumbnail under the Read row: the last 3 of a row, a row being the reads and
+// searches between two texts or other tools (measured on 2.1.352). By the text of each reply that shows pictures, those it
+// drew in that reply's turn before it. Fed the session's messages in order, in as many parts as it takes.
+type Said = { role: string; text: string; toolUses?: readonly { tool: string; input: Readonly<Record<string, unknown>>; isError?: true }[]; toolResults?: readonly unknown[] }
+const READ_SHOWN = /\.(png|jpe?g|gif|webp)$/i
+export function thumbsAbove() {
+  const byReply = new Map<string, string[]>()
+  let drawn: string[] = []
+  let row: string[] = []
+  const end = () => {
+    drawn.push(...row.slice(-3))
+    row = []
+  }
+  const add = (said: readonly Said[]) => {
+    for (const m of said) {
+      // The person's own prompt starts a turn; a tool's answer goes on with it.
+      if (m.role === 'user') {
+        if (!m.toolResults?.length) [drawn, row] = [[], []]
+        continue
+      }
+      if (m.text) {
+        if (PICTURES.test(m.text)) byReply.set(m.text, [...drawn, ...row.slice(-3)])
+        end()
+      }
+      for (const use of m.toolUses ?? []) {
+        const path = use.input.file_path
+        if (use.tool === 'Read' && !use.isError && typeof path === 'string' && READ_SHOWN.test(path)) row.push(path)
+        else if (!['Read', 'Grep', 'Glob'].includes(use.tool)) end()
+      }
+    }
+  }
+  return { add, byReply }
+}
+// The session read so far and its last row: the next read goes on from there, one at a time. A resume reads it whole, so
+// nothing needs keeping with the conversation.
+let above = thumbsAbove()
+let lastRow: string | undefined
+let reading: Promise<unknown> = Promise.resolve()
+async function readOn($: EngineInterface, text: string) {
+  if (above.byReply.has(text)) return
+  let said = lastRow ? await $.session.messages({ after: lastRow }) : undefined
+  // A rewind takes the last row read away: read it all again.
+  if (!said || 'deny' in said) {
+    above = thumbsAbove()
+    said = await $.session.messages({ last: 4096 })
+  }
+  if ('deny' in said) return
+  above.add(said)
+  lastRow = said.at(-1)?.uuid ?? lastRow
+}
+async function drawnAbove($: EngineInterface, text: string) {
+  if (!above.byReply.has(text)) await (reading = reading.then(() => readOn($, text)).catch(() => undefined))
+  return above.byReply.get(text) ?? []
+}
+
+// What the preview draws beyond Markdown, where pictures can be drawn.
+const isMedia = (path: string) => PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path)
+// The file links of a linkable text a click opens in the preview: those it draws. Any other is Claude Code's own, which
+// shows a source file beside the chat with its line numbers.
+export const pressable = (text: string, hasPictures: boolean) =>
+  [...text.matchAll(/\]\((file:\/\/[^)\s]+)\)/g)].map(m => m[1]!).filter(href => MARKDOWN.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
+
 // A reply with pictures, audio or links to local files; undefined leaves it to Claude Code.
 async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>) {
   const hasPictures = await hasDrawing($)
+  // A picture Claude Code drew under its Read row in this reply's turn is a link here, not drawn a second time.
+  const shownAbove = drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE) && PICTURES.test(e.props.text) ? await drawnAbove($, e.props.text) : []
   const parts = blocks(e.props.text, C === PALETTES.theme).map(p =>
-    p.kind === 'image' && !hasPictures ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
+    p.kind === 'image' && (!hasPictures || shownAbove.includes(p.path)) ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
   if (parts.every(p => p.kind === 'markdown' && !hasLocal(p.text))) return undefined
   const ui = $.ui.resolve(e)
   const { Box, Text, Markdown, Button, Image } = ui
@@ -1083,7 +1167,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   }
   const markdown = (text: string, i: number) =>
     hasLocal(text) ? (
-      <Markdown key={`md-${i}`} text={linkable(text)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
+      <Markdown key={`md-${i}`} text={linkable(text)} pressableLinks={pressable(linkable(text), hasPictures)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
     ) : (
       <Markdown text={text} />
     )
@@ -1156,10 +1240,11 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // Small thumbnails of the draft's pictures, side by side above the prompt.
+  // Small thumbnails of the draft's pictures, side by side above the prompt, where Claude Code doesn't show its own.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const list = await read($, pasted)
-    if (e.surface !== 'terminal' || e.props.hasSurvey || !list.length) return next(e)
+    isPromptFullscreen = !!e.viewport?.isFullscreen
+    if (e.surface !== 'terminal' || e.props.hasSurvey || !list.length || drawsThumbnails(own, isPromptFullscreen, PASTED_SINCE)) return next(e)
     const { Box, Button, Text, Image } = $.ui.resolve(e)
     // At most MAX_TILES tiles, and no more bytes than one drawing holds (2 MiB): past that the band is refused whole.
     let bytes = 0
@@ -1222,6 +1307,8 @@ export const register: Register = (on, options) => {
     cache.clear()
     finished.clear()
     ownPastes.clear()
+    above = thumbsAbove()
+    lastRow = undefined
     // On macOS a plugin loaded anew takes the folder over.
     const goesOn = e.reason === 'clear' || e.reason === 'resume' || (e.reason === 'unload' && (await isMac($)))
     if (!goesOn && tempDir) await temp($).then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
@@ -1293,7 +1380,7 @@ export const register: Register = (on, options) => {
     const short = (f: string) => (name(f).length > 18 ? `${name(f).slice(0, 8)}…${name(f).slice(-8)}` : name(f))
     const ext = (name(path).split('.').pop() ?? '').toUpperCase()
     const isMd = MARKDOWN.test(path)
-    const canShow = (await hasDrawing($)) && (PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path))
+    const canShow = (await hasDrawing($)) && isMedia(path)
     const isPdf = canShow && PDF.test(path)
     const isAudio = canShow && AUDIO.test(path)
     const isPlaying = isAudio && (await read($, playing)) === path
