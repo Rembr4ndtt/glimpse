@@ -299,7 +299,8 @@ test('on Linux without rsvg-convert, ffmpeg draws an SVG that states its size; o
     return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/pretty-chat-x7Kq' : 'width=240\nheight=180', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
-  on('fs.read', (_, e) => ({ value: e.as === 'bytes' ? { base64: '' } : files[e.path] ?? '' }) as never)
+  // On Windows the engine hands fs.read the path as C:\a\sized.svg.
+  on('fs.read', (_, e) => ({ value: e.as === 'bytes' ? { base64: '' } : files[e.path.replace(/^[A-Za-z]:/, '').replaceAll('\\', '/')] ?? '' }) as never)
   for (const [path, isDrawn] of [['/a/sized.svg', true], ['/a/box.svg', false]] as const) {
     const ui = await $.ui.mount({
       plugin: 'pretty-chat', component: 'AssistantMessage', requestId: path, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
