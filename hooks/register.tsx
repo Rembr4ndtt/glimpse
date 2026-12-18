@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
+import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
 import type { Pasted, Preview } from '../types'
@@ -701,19 +702,77 @@ async function openPreview($: EngineInterface, path: string) {
   await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
 }
 
+// A ```mermaid fence drawn in box-drawing lines by beautiful-mermaid; '' where it can't be drawn whole.
+// Words of the source that are syntax, not text in the drawing.
+const SYNTAX = /^(graph|flowchart|subgraph|end|direction|TB|TD|BT|RL|LR|stateDiagram|v2|state|sequenceDiagram|participant|actor|as|Note|note|over|left|right|of|loop|alt|else|opt|par|and|rect|activate|deactivate|autonumber|classDiagram|class|erDiagram)$/
+const WORD = /[\p{L}\p{N}_]+/gu
+// Characters not one cell wide: East Asian wide and fullwidth, emoji, flags, combining and zero-width marks.
+const WIDE = /[\p{Extended_Pictographic}\p{M}\u{1F1E6}-\u{1F1FF}\u200B-\u200F\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]/u
+// shortcut: kept for the session, a few hundred bytes a diagram; cap it if sessions hold thousands.
+const diagrams = new Map<string, string>()
+export function diagram(source: string) {
+  let art = diagrams.get(source)
+  if (art !== undefined) return art
+  art = ''
+  // It counts each character as one cell, so one of these would push its box out of line.
+  if (!WIDE.test(source)) try {
+    // Its parser reads `A-->B` as one node `A--` and drops B: a space before the arrow, outside any label, keeps them apart.
+    const spaced = source.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
+    art = renderMermaidASCII(spaced, { colorMode: 'none', paddingY: 1 }).split('\n').map(l => l.trimEnd()).join('\n')
+    // It drops other things it can't read without a fault, so each word of the source must be in the drawing. Not drawn
+    // as written: the header, styling lines, tags, ids that have a label and aliases.
+    const body = source.split('\n').slice(1).filter(l => !/^\s*(%%|style|classDef|class |linkStyle|click)/.test(l)).join('\n').replace(/<[^>]*>|:::\w+/g, ' ')
+    const named = new Set([...(body.match(/\w+(?:-\w+)*(?=\s*(\[|\(|\{|>[^>]))/g) ?? []), ...[...body.matchAll(/\b(?:participant|actor)\s+(\S+)\s+as\b/g)].map(m => m[1]!)])
+    const drawn = new Set(art.match(WORD))
+    if (body.replace(/\w+(?:-\w+)*/g, w => (named.has(w) ? ' ' : w)).match(WORD)?.some(w => !SYNTAX.test(w) && !drawn.has(w))) art = ''
+  } catch {
+    art = ''
+  }
+  diagrams.set(source, art)
+  return art
+}
+
+// The languages Claude Code highlights (highlight.js ids and aliases, measured on 2.1.352). Over code in any other it
+// puts a line with the language, which the frame's label would repeat.
+// shortcut: a list, since nothing tells a plugin which languages it highlights; measure again if a fence shows its language twice.
+const HIGHLIGHTED = new Set(`
+abnf accesslog actionscript ada ado adoc ahk angelscript apache apacheconf applescript arcade arduino arm armasm as
+asc asciidoc aspectj atom autohotkey autoit avrasm awk axapta bash basic bat bf bind bnf brainfuck c c# c++ cal
+capnp capnproto cc ceylon cjs clean clj clojure clojure-repl cls cmake cmake.in cmd coffee coffeescript console coq
+cos cpp cr craftcms crm crmsh crystal cs csharp cson csp css cts cxx d dart dcl delphi dfm diff django dns do docker
+dockerfile dos dpr dsconfig dst dts dust ebnf edn elixir elm erb erl erlang erlang-repl ex excel exs f# f90 f95
+feature fix flix fortran fs fsharp gams gauss gcode gemspec gherkin glsl gms go golang golo gql gradle graph graphql
+groovy gss gyp h h++ haml handlebars haskell haxe hbs hh hpp hs hsp html html.handlebars html.hbs htmlbars http
+https hx hxx hy hylang i7 iced icl inform7 ini ino instances ipython irb irpf90 java javascript jboss-cli jinja
+jldoctest js json jsonc jsp jsx julia julia-repl k kdb kotlin kt kts lasso lassoscript latex ldif leaf less lisp
+livecodeserver livescript llvm ls lsl lua m mak make makefile markdown matlab md mel mercury mikrotik mips mipsasm
+mizar mjs mk mkd mkdown ml mm mojolicious monkey moo moon moonscript mts n1ql nc nestedtext nginx nginxconf nim nix
+nixos node-repl nsis nt obj-c obj-c++ objc objective-c++ objectivec ocaml openscad osascript oxygene p21 parser3 pas
+pascal patch pb pbi pcmk pde perl pf pf.conf pgsql php php-template pl plaintext plist pluto pm podspec pony
+postgres postgresql powershell pp processing profile prolog properties proto protobuf ps ps1 puppet purebasic pwsh
+py pycon python python-repl q qml qt r rb re reasonml rib roboconf routeros rs rsl rss ruby ruleslanguage rust sas
+scad scala scheme sci scilab scm scss sh shell shellsession smali smalltalk sml sql st stan stanfuncs stata step
+step21 stp styl stylus subunit sv svg svh swift taggerscript tao tap tcl tex text thor thrift tk toml tp ts tsx twig
+txt typescript v vala vb vbnet vbs vbscript vbscript-html verilog vhdl vim wasm wildfly-cli wren wsf x++ x86asm
+xhtml xjb xl xls xlsx xml xpath xq xqm xquery xsd xsl yaml yml zep zephir zone zsh
+`.split(/\s+/))
+
 // Code in a frame as wide as its longest line: the language on the top line, the copy icon on the right line beside the
 // first row of code. Neither takes room from the code. A press puts the code alone on the clipboard.
 // Both are moved onto the line with a negative margin, not position: absolute: an absolute Box half scrolled out of view
 // sticks to the top row of the screen and covers what is there. What comes later is drawn on top, hence column-reverse.
-function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, source: string, language: string | undefined, key: string, id: string, isDone: boolean, code: JSX.Element, icon: string) {
+function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, source: string, language: string | undefined, key: string, id: string, isDone: boolean, code: JSX.Element, icon: string, room: number) {
   const { Box, Button, Text } = ui
+  // A diagram where it fits: the frame and the copy icon take 7 columns.
+  const art = language?.toLowerCase() === 'mermaid' ? diagram(source) : ''
+  const isDrawn = !!art && Math.max(...art.split('\n').map(l => l.length)) + 7 <= room
   return (
     <Box key={`${key}-row`} flexDirection="column-reverse" alignSelf="flex-start">
       <Box flexDirection="row">
         <Box borderStyle="round" borderColor={C.frame} paddingX={2} paddingY={1} flexDirection="column">
           {/* Room for the language over tiny code; the engine refuses minWidth on a Box that holds its own drawing. */}
           {language && <Box width={language.length} height={0} />}
-          {code}
+          {isDrawn ? <Text>{art}</Text> : language && !HIGHLIGHTED.has(language.toLowerCase()) ? <Text>{source}</Text> : code}
         </Box>
         {/* A space each side pads the box the pointer highlights, and gives the wide glyph its second cell. */}
         <Box marginTop={2} marginLeft={-2} flexShrink={0} width={3}>
@@ -763,7 +822,7 @@ function page($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve'
     if (p.kind === 'fence') {
       const m = /^[`~]+\s*(\S*)[^\n]*\n([\s\S]*?)\n?[`~]+$/.exec(p.text)
       const id = `md-code-${i}`
-      return framed($, ui, surface, m?.[2] ?? p.text, m?.[1] || undefined, id, id, done === id, <Markdown text={p.text} />, icon)
+      return framed($, ui, surface, m?.[2] ?? p.text, m?.[1] || undefined, id, id, done === id, <Markdown text={p.text} />, icon, room)
     }
     if (p.kind === 'check') return (
       <Box flexDirection="row" marginLeft={p.indent}>
@@ -931,7 +990,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     const source = m?.[2] ?? text
     const id = `${e.requestId}:${key}`
     // Markdown, not Code: it is the renderer of Claude Code's own replies, so the highlighting is the same.
-    return framed($, ui, e.surface, source, m?.[1] || undefined, key, id, done === id, <Markdown text={text} />, icon)
+    return framed($, ui, e.surface, source, m?.[1] || undefined, key, id, done === id, <Markdown text={text} />, icon, (e.viewport?.columns ?? 80) - 2)
   }
   const line = (s: Span[]) => (
     <Text>
@@ -1191,7 +1250,7 @@ export const register: Register = (on, options) => {
     if (e.surface !== 'terminal' || !e.props.isClosed) return next(e)
     const block = await next(e)
     const id = `${e.requestId}:copy`
-    return framed($, $.ui.resolve(e), e.surface, e.props.source, e.props.language || undefined, 'copy', id, (await read($, copied)) === id, block, await copyIcon($))
+    return framed($, $.ui.resolve(e), e.surface, e.props.source, e.props.language || undefined, 'copy', id, (await read($, copied)) === id, block, await copyIcon($), (e.viewport?.columns ?? 80) - 2)
   })
 
   // Pictures make a reply taller, and the transcript jumps when a row changes height on screen: these are ours from their

@@ -15,3 +15,4 @@ What the tests can't see: how it looks and reacts in a real terminal. Run these 
 | 9 | Paste three pictures | Three thumbnails in the order you pasted them | macOS |
 | 10 | Scroll up and down fast in a long session | The reply you were reading stays where it was | all |
 | 11 | Click a link to a picture, then press `o` | It opens in its own app | Windows, WSL |
+| 12 | Ask for a small mermaid flowchart, then one too wide for the window | The first is drawn in box lines, the second shows its source; copy gives the source | all |

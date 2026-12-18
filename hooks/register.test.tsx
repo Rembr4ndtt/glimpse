@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, showing, toPath, wrapped } from './register'
+import { blocks, diagram, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, showing, toPath, wrapped } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -23,6 +23,69 @@ test('the copy icon puts the code alone on the clipboard', async ($, on) => {
   await ui.press({ key: 'copy' })
   expect(copied).toEqual(['ls -la'])
   await ui.unmount()
+})
+
+test('a mermaid fence is drawn as a diagram, and as its source where it does not fit', async ($, on) => {
+  const copied: string[] = []
+  on('ui.copy', (_, e) => { copied.push(e.text); return { value: { isCopied: true } } })
+  on('clock.sleep', () => ({ value: undefined }))
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>source</Text> })
+  const source = 'graph TD\n  A[Start] --> B[Ship]'
+  const mount = (columns: number) => $.ui.mount({
+    plugin: 'pretty-chat', component: 'CodeBlock', requestId: `m${columns}`, surface: 'terminal', viewport: { columns, rows: 40 },
+    props: { language: 'mermaid', source, isClosed: true },
+  })
+  const wide = await mount(80)
+  expect((await wide.find({ type: 'Text', text: /│ Start │/ }))?.text).toMatch(/│ +Ship +│/)
+  expect(await wide.find({ type: 'Text', text: 'source' })).toBeUndefined()
+  await wide.press({ key: 'copy' })
+  expect(copied).toEqual([source])
+  await wide.unmount()
+  const narrow = await mount(16)
+  // Claude Code doesn't highlight mermaid, so the source is drawn plain.
+  expect((await narrow.find({ type: 'Text', text: source }))?.text).toBe(source)
+  await narrow.unmount()
+})
+
+test('code in a language Claude Code does not highlight has no second language line under the label', async ($, on) => {
+  on('clock.sleep', () => ({ value: undefined }))
+  // Claude Code's own block, which puts a line with the language over code it can't highlight.
+  on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own block</Text> })
+  const source = 'graph LR\n  A --> B --> C --> D'
+  const mount = (language: string) => $.ui.mount({
+    plugin: 'pretty-chat', component: 'CodeBlock', requestId: `l-${language}`, surface: 'terminal', viewport: { columns: 16, rows: 40 },
+    props: { language, source, isClosed: true },
+  })
+  for (const language of ['mermaid', 'vue', 'csv', 'foo']) {
+    const ui = await mount(language)
+    expect((await ui.find({ type: 'Text', text: source }))?.text).toBe(source)
+    expect(await ui.find({ type: 'Text', text: 'own block' })).toBeUndefined()
+    await ui.unmount()
+  }
+  for (const language of ['python', 'ts', 'diff', 'toml', '']) {
+    const ui = await mount(language)
+    expect(await ui.find({ type: 'Text', text: 'own block' })).toBeDefined()
+    await ui.unmount()
+  }
+})
+
+test('a mermaid diagram that would lose or change a word is not drawn', () => {
+  // `A-->B` without spaces was read as one node `A--`, and D was lost.
+  for (const arrow of ['-->', '-.->', '---']) expect(diagram(`graph LR\n  C${arrow}D`)).toMatch(/│ C [│├].*│ D │/s)
+  expect(diagram('graph LR\n  my-node-->other')).toMatch(/my-node.*other/s)
+  // Text inside a label stays as written.
+  expect(diagram('graph LR\n  A["a--b"] --> B')).toContain('a--b')
+  // Labelled ids, aliases and <br> are not words of the drawing.
+  expect(diagram('graph TD\n  A[Start] --> B{OK?}\n  B -->|yes| C[Ship]\n  B -->|no| A')).toContain('yes')
+  expect(diagram('sequenceDiagram\n  participant U as User\n  U->>U: think')).toContain('think')
+  expect(diagram('graph TD\n  A["one<br/>two"] --> B')).toContain('two')
+  // Its parser drops these words without a fault.
+  for (const text of ['graph LR\n  Ölçer --> B', 'graph LR\n  A --> B;C --> D', 'graph LR\n  A --o B', 'graph LR\n  A ~~~ B']) expect(diagram(text)).toBe('')
+  // It counts every character as one cell, so a wider or zero-width one pushes its box out of line; accents are fine.
+  for (const label of ['日本語 ラベル', 'Deploy 🚀', '한국어', 'ｆｕｌｌ', 'Flag 🇮🇩', 'Cafe\u0301']) expect(diagram(`graph LR\n  A["${label}"] --> B`)).toBe('')
+  expect(diagram('graph LR\n  A["Café über"] --> B')).toContain('Café über')
+  // Kinds it can't draw throw, and so does nonsense.
+  for (const text of ['pie\n  "a": 1', 'gantt\n  title x', 'not a diagram']) expect(diagram(text)).toBe('')
 })
 
 test('an image line is drawn inline and local links become file links', async () => {
