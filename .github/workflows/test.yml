@@ -4,6 +4,11 @@ on:
   pull_request:
   push:
     branches: [main]
+  # Once a week on main, against the newest Claude Code, so an update that breaks pretty-chat is seen before users report it.
+  # A failed scheduled run is reported by GitHub's own notification.
+  schedule:
+    - cron: '17 6 * * 1'
+  workflow_dispatch:
 
 # Runs a contributor's code, so it can read this repository and nothing else. Never add a secret here.
 permissions:
@@ -38,6 +43,7 @@ jobs:
         run: |
           npm install --global --no-fund --no-audit @anthropic-ai/claude-code@latest
           claude --version
+          echo "Claude Code $(claude --version) on ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
 
       - name: Validate
         run: claude plugin validate .
