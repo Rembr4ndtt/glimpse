@@ -797,10 +797,9 @@ let scrolledAt = 0
 const QUIET_MS = 4000
 // Git's letters are read again this often while the tree is shown, for files saved outside Claude.
 const GIT_MS = 5000
-// Whether the search field took the ring last, and when Esc last left it. It holds the keys only while the pane does:
-// a click elsewhere takes them without a word to the field.
+// Whether the search field took the ring last. It holds the keys only while the pane does: a click elsewhere takes them
+// without a word to the field.
 let isSearching = false
-let leftSearchAt = 0
 const inSearch = async ($: EngineInterface) => isSearching && !!(await $.ui.panes()).find(p => p.id === PANE)?.isFocused
 const redraw = ($: EngineInterface) => update($, treeSeen, n => n + 1)
 const isTreeChange = (root: string, path: string) => !!root && inside(root, path) && norm(path) !== norm(root)
@@ -1171,7 +1170,7 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
   if (t.query && !isFound) props.rows = [{ text: '  searching…', isDim: true }]
   else if (t.query && !rows.length) props.rows = [{ text: '  nothing found', isDim: true }]
   else if (isFound && found!.isCut && top + treeView >= rows.length) props.rows.push({ text: `  in the first ${INDEX_MAX.toLocaleString('en')} files`, isDim: true })
-  const { Box, Client, Input, Text } = $.ui.resolve(e)
+  const { Box, Button, Client, Input, Text } = $.ui.resolve(e)
   const first = isFound ? found!.paths[0] : undefined
   const tree = (
     <Box key="tree-side" flexDirection="column" width={treeCols} flexShrink={0}>
@@ -1181,7 +1180,8 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
             onInput={value => void update($, fileTree, q => ({ ...q, query: value, top: 0 })).then(() => ask($, { kind: 'search', query: value })).catch(() => undefined)}
             onSubmit={() => (first ? openPreview($, first, 'tree') : undefined)} />
         </Box>
-        <Text dimColor> │</Text>
+        {/* Where the ring waits once Esc leaves the search: the tree's Client can't hold it in a docked pane. */}
+        <Button key="tree-keys" plain onPress={() => undefined}><Text dimColor> │</Text></Button>
       </Box>
       <Client key="tree" module="./tree-rows.tsx" width={treeCols} height={treeView} props={props} />
     </Box>
@@ -2050,12 +2050,12 @@ export const register: Register = (on, options) => {
     on('ui.key', { component, key: 'escape' }, async ($, e, next) => {
       // An open completion menu takes the key first.
       if (e.action?.startsWith('autocomplete:') || !(await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)) return next(e)
-      // Esc in the tree's search leaves the search and gives the keys back; the pane stays.
+      // Esc in the tree's search leaves the search; the keys stay in the pane, for the tree. The next Esc closes it.
       if (component === 'Pane' && (await inSearch($))) {
         isSearching = false
-        leftSearchAt = Date.now()
         void update($, fileTree, q => ({ ...q, query: '', top: 0 })).catch(() => undefined)
-        return next(e)
+        void $.ui.focus({ requestId: PANE, key: 'tree-keys' }).catch(() => undefined)
+        return {}
       }
       void $.ui.close({ id: PANE })
       return {}
@@ -2063,8 +2063,6 @@ export const register: Register = (on, options) => {
 
   // Closing the pane (esc, its ×) starts the next preview with no tabs.
   on('ui.close', async ($, e, next) => {
-    // The close that Esc in the search asks for along with the keys: the pane stays.
-    if (e.id === PANE && e.origin.kind === 'person' && Date.now() - leftSearchAt < 1000) return { value: undefined }
     const closed = await next(e)
     if (e.id === PANE) {
       await forgetTree($)
