@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, FROM_APP, FROM_TERMINAL, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped } from './register'
+import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, FROM_APP, FROM_TERMINAL, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -540,6 +540,61 @@ test('files Claude sends with SendUserFile take the place of Claude Code\'s list
   const failed = await mount([['/w/shot.png', 1]], { isErrored: true })
   expect(await failed.find({ type: 'Image' })).toBeUndefined()
   await failed.unmount()
+})
+
+test('the preview\'s zoom keys step through 50% to 400% of the fitted size, 0 fits again, and h l move a wide picture', () => {
+  const fit = { z: 1, x: 0 }
+  expect(zoomed('+', fit, 0)).toEqual({ z: 1.5, x: 0 })
+  expect(zoomed('=', fit, 0)).toEqual({ z: 1.5, x: 0 })
+  expect(zoomed('-', fit, 0)).toEqual({ z: 0.75, x: 0 })
+  expect(zoomed('+', { z: 4, x: 0 }, 0)).toEqual({ z: 4, x: 0 })
+  expect(zoomed('-', { z: 0.5, x: 0 }, 0)).toEqual({ z: 0.5, x: 0 })
+  expect(zoomed('0', { z: 3, x: 12 }, 40)).toEqual({ z: 1, x: 0 })
+  expect(zoomed('l', { z: 2, x: 0 }, 6)).toEqual({ z: 2, x: 4 })
+  expect(zoomed('right', { z: 2, x: 4 }, 6)).toEqual({ z: 2, x: 6 })
+  expect(zoomed('h', { z: 2, x: 2 }, 6)).toEqual({ z: 2, x: 0 })
+  // A picture as narrow as the pane has nothing to move: the arrows stay the pane's.
+  expect(zoomed('left', fit, 0)).toBeUndefined()
+  expect(zoomed('x', fit, 0)).toBeUndefined()
+})
+
+test('a zoomed picture in the preview is drawn larger, says how much, and its [−] [+] change it', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>([
+    ['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/shot.png'], active: 0, showPath: false } }, version: 1 }],
+    ['zoom', { value: { z: 2, x: 0 }, version: 1 }],
+  ])
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.exists', () => ({ value: true }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  let pane = await mount()
+  // Fitted, 1600 × 900 takes the pane's 58 columns; at 200% twice that, moved within a box as wide as the pane.
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 116 })
+  expect((await pane.find({ type: 'Text', text: /200%/ }))?.text).toContain('200%')
+  expect((await pane.find({ type: 'Text', text: /\+\/-/ }))).toBeDefined()
+  await pane.press({ key: 'zoom-in' })
+  expect(store.get('zoom')?.value).toEqual({ z: 3, x: 0 })
+  await pane.press({ key: 'zoom-out' })
+  await pane.press({ key: 'zoom-out' })
+  expect(store.get('zoom')?.value).toEqual({ z: 1.5, x: 0 })
+  await pane.unmount()
+  store.set('zoom', { value: { z: 1, x: 0 }, version: 9 })
+  pane = await mount()
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
+  await pane.unmount()
 })
 
 test('with Claude Code\'s thumbnails turned off, its settings file is not read for their flag', async ($, on) => {
