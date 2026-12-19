@@ -28,9 +28,11 @@ function disk(on: On, files: Record<string, number>, times: Record<string, numbe
     if (at in files) return { kind: 'file', size: 1, mtimeMs: files[at]!, isLink: false, version: '' }
     throw new Error(`stat ${at} failed: ENOENT`)
   }
-  on('fs.list', (_, e) => ({ value: list((e as { path: string }).path) }) as never)
-  on('fs.stat', (_, e) => ({ value: stat((e as { path: string }).path) }) as never)
-  on('fs.exists', (_, e) => ({ value: isDir((e as { path: string }).path) || (e as { path: string }).path in files }) as never)
+  // On Windows the kit hands these hooks the path as the system spells it: `/p` arrives as `D:\\p`.
+  const at = (e: unknown) => (e as { path: string }).path.replace(/^[A-Za-z]:/, '').replace(/\\/g, '/')
+  on('fs.list', (_, e) => ({ value: list(at(e)) }) as never)
+  on('fs.stat', (_, e) => ({ value: stat(at(e)) }) as never)
+  on('fs.exists', (_, e) => ({ value: isDir(at(e)) || at(e) in files }) as never)
   const fs = { list: async (at: string) => list(at), stat: async (at: string) => stat(at) }
   return { lists, files, times, $: { fs } as unknown as EngineInterface }
 }
@@ -55,7 +57,7 @@ async function openTree($: Kit, on: On, files: Record<string, number>, git?: (ar
   on('command.register', () => ({ value: undefined }) as never)
   on('session.cwd', () => ({ value: '/p' }) as never)
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
-  on('fs.read', (_, e) => ({ value: text((e as { path: string }).path) }))
+  on('fs.read', (_, e) => ({ value: text((e as { path: string }).path.replace(/\\/g, '/')) }))
   const ran: string[][] = []
   on('process.run', (_, e) => {
     ran.push([...e.argv])
