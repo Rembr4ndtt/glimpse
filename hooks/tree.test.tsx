@@ -1,5 +1,5 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
-import { activityIn, ancestorsOf, changedIn, dirname, editorArgv, forgetListings, GLOW_MS, glowsOf, inside, join, keyed, listDir, listings, logTouch, matches, middle, norm, parseStatus, press, printable, reveal, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
+import { activityIn, ancestorsOf, changedIn, dirname, editorArgv, forgetListings, GLOW_MS, glowsOf, inside, join, keyed, listDir, listings, logTouch, matches, READ_KEPT_MS, TOUCHES_MAX, middle, norm, parseStatus, press, printable, reveal, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
 import { cut, type TreeRow } from './tree-rows'
 import type { EngineInterface } from 'claude-code'
 import type { FileTree } from '../types'
@@ -423,12 +423,26 @@ test('a code file opened from the tree is shown as highlighted source with line 
 
 test('the files Claude touched in a folder, newest first, a change staying a change; a long path cut in its middle', () => {
   const log = new Map()
-  logTouch(log, '/p/docs/a.md', 'write')
-  logTouch(log, '/p/docs/b.md', 'read')
-  logTouch(log, '/p/src/x.ts', 'read')
-  logTouch(log, '/p/docs/a.md', 'read')
-  expect(activityIn(log, '/p/docs')).toEqual([{ path: '/p/docs/a.md', tone: 'write' }, { path: '/p/docs/b.md', tone: 'read' }])
-  expect(activityIn(log, '/p/do')).toEqual([])
+  logTouch(log, '/p/docs/a.md', 'write', 0)
+  logTouch(log, '/p/docs/b.md', 'read', 1)
+  logTouch(log, '/p/src/x.ts', 'read', 2)
+  logTouch(log, '/p/docs/a.md', 'read', 3)
+  const paths = (now: number, dir = '/p/docs') => activityIn(log, dir, now).map(x => `${x.path} ${x.tone}`)
+  // A file read after it was changed stays changed, and moves first.
+  expect(paths(10)).toEqual(['/p/docs/a.md write', '/p/docs/b.md read'])
+  expect(paths(10, '/p/do')).toEqual([])
+  // A read drops out 15 minutes after the last read of it; a change stays all session.
+  expect(paths(1 + READ_KEPT_MS - 1)).toEqual(['/p/docs/a.md write', '/p/docs/b.md read'])
+  expect(paths(1 + READ_KEPT_MS)).toEqual(['/p/docs/a.md write'])
+  logTouch(log, '/p/docs/b.md', 'read', 1 + READ_KEPT_MS)
+  expect(paths(1 + READ_KEPT_MS)).toEqual(['/p/docs/b.md read', '/p/docs/a.md write'])
+  expect(paths(99 * READ_KEPT_MS)).toEqual(['/p/docs/a.md write'])
+  // The log keeps the newest TOUCHES_MAX files.
+  const many = new Map()
+  for (let i = 0; i <= TOUCHES_MAX; i++) logTouch(many, `/p/f${i}.md`, 'write', i)
+  expect(many.size).toBe(TOUCHES_MAX)
+  expect(many.has('/p/f0.md')).toBe(false)
+  expect(many.has(`/p/f${TOUCHES_MAX}.md`)).toBe(true)
   expect(middle('report/notes.txt', 20)).toBe('report/notes.txt')
   expect(middle('report/2026/dec/notes.txt', 20)).toBe('report/…/notes.txt')
   expect(middle('a-long-folder-name/2026/notes.txt', 16)).toBe('…/notes.txt')
@@ -440,10 +454,11 @@ test('the files Claude touched in a folder, newest first, a change staying a cha
 test('the cursor on a closed folder Claude worked in lists its files under the tree; a row opens the file there', async ($, on) => {
   const { said } = transcript(on)
   const use = (id: string, tool: string, file: string) => said({ role: 'assistant', toolUses: [{ tool_use_id: id, tool, input: { file_path: file }, text: 'ok' }] })
-  // Before /tree, still this session.
-  use('b0', 'Read', '/p/docs/b.md')
+  // Before /tree, still this session: a change is listed; a read, whose time the transcript doesn't give, is not.
+  use('b0', 'Edit', '/p/docs/b.md')
+  use('b1', 'Read', '/p/docs/old.md')
   const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map(n => [`/p/docs/${n}.md`, 1]))
-  const d = await openTree($, on, { ...files, '/p/docs/report/2026/notes.txt': 1, '/p/z.md': 1 })
+  const d = await openTree($, on, { ...files, '/p/docs/old.md': 1, '/p/docs/report/2026/notes.txt': 1, '/p/z.md': 1 })
   const ui = await mountPane($, 200)
   const clock = await startSession($, d)
   use('t1', 'Edit', '/p/docs/c.md')
