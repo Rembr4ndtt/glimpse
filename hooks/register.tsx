@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
 import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
-import { ancestorsOf, basename, changedIn, dirname, forgetListings, gitStatus, glowsOf, indexOf, INDEX_MAX, inside, keyed, listDir, listings, matches, norm, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row } from './tree'
+import { activityIn, ancestorsOf, basename, changedIn, dirname, forgetListings, gitStatus, glowsOf, indexOf, INDEX_MAX, inside, keyed, listDir, listings, logTouch, matches, middle, norm, press, printable, reveal, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row, type Touch } from './tree'
 import type { TreeProps, TreeRow } from './tree-rows'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
@@ -791,8 +791,10 @@ let found: { query: string; paths: string[]; isCut: boolean } | undefined
 let drawn: { gen: number; rows: Row[] } = { gen: 0, rows: [] }
 // Every row that drawing could show, scrolled or not: what the keys move through.
 let shownRows: Row[] = []
-// The rows the tree shows, and when the person last scrolled it: a glow scrolls the tree only after a quiet while.
+// The rows the tree shows, the first of them as drawn, and when the person last scrolled it: a glow scrolls the tree
+// only after a quiet while.
 let treeView = 0
+let treeTop = 0
 let scrolledAt = 0
 const QUIET_MS = 4000
 // Git's letters are read again this often while the tree is shown, for files saved outside Claude.
@@ -830,6 +832,7 @@ async function glowAt($: EngineInterface, paths: string[], tone: Tone) {
   const t = await read($, fileTree)
   const within = paths.filter(p => isTreeChange(t.root, p))
   if (!within.length) return
+  for (const p of within) logTouch(touchLog, p, tone)
   const now = Date.now()
   await update($, fileTree, q => {
     const lit = touch(q, within, tone, now)
@@ -890,6 +893,18 @@ async function startFollowing($: EngineInterface) {
   lookedAt = Date.now()
   const last = await $.session.messages({ last: 1 }).catch(() => undefined)
   readTo = last && !('deny' in last) ? last.at(-1)?.uuid : undefined
+}
+// Every file Claude touched this session inside the tree, for the list under it: the transcript so far when the tree
+// opens, then each glow.
+const touchLog = new Map<string, Touch>()
+async function seedTouches($: EngineInterface, root: string) {
+  touchLog.clear()
+  const rows = await $.session.messages()
+  if ('deny' in rows) return
+  for (const use of rows.flatMap(r => r.toolUses)) {
+    const path = use.input.file_path ?? use.input.notebook_path
+    if (FILE_TOOLS.test(use.tool) && use.text !== undefined && !use.isError && typeof path === 'string' && isTreeChange(root, slashed(path))) logTouch(touchLog, slashed(path), use.tool === 'Read' ? 'read' : 'write')
+  }
 }
 async function followClaude($: EngineInterface) {
   if (!readTo) return startFollowing($)
@@ -1111,11 +1126,55 @@ async function forgetTree($: EngineInterface) {
   isSearching = false
   readTo = undefined
   calls.clear()
+  touchLog.clear()
 }
 // q: the tree goes and the file it showed stays; with no file shown the pane closes.
 async function closeTree($: EngineInterface) {
   await forgetTree($)
   if (!(await read($, preview)).tabs.length) await $.ui.close({ id: PANE })
+}
+
+// The list under the tree: a line, the folder, then its files newest first, each with its number and what Claude did.
+const ACTIVITY_MAX = 5
+let activity: string[] = []
+function activityList($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, dir: string, recent: Touch[]) {
+  const { Box, Button, Text } = ui
+  const room = Math.max(4, treeCols - 2)
+  const line = (key: string, body: JSX.Element) => (
+    <Box key={key} flexDirection="row" height={1}>
+      <Box flexGrow={1} flexShrink={1} overflow="hidden">{body}</Box>
+      <Text dimColor> │</Text>
+    </Box>
+  )
+  const more = recent.length - ACTIVITY_MAX
+  return [
+    <Text key="activity-line" dimColor>{`${'─'.repeat(Math.max(0, treeCols - 1))}┤`}</Text>,
+    line('activity-head-row', <Text key="activity-head" dimColor>{` ${printable(basename(dir)).slice(0, 200)}/ · touched by Claude`}</Text>),
+    ...recent.slice(0, ACTIVITY_MAX).map((x, i) => {
+      const label = x.tone === 'write' ? 'changed' : 'read'
+      // Cut to its room and padded to it, as a tree row is: a Button wraps at a space, and takes a click where its text is.
+      const rel = middle(printable(x.path.slice(dir.length + 1)), Math.max(1, room - 4 - label.length))
+      return line(`activity-row-${i}`, (
+        <Button key={`activity-${i}`} plain onPress={() => pickTouched($, x.path)}>
+          <Text><Text color="permission">{` ${i + 1} `}</Text>{rel}{' '.repeat(Math.max(1, room - 3 - rel.length - label.length))}<Text color={x.tone === 'write' ? 'claude' : 'merged'}>{label}</Text></Text>
+        </Button>
+      ))
+    }),
+    ...(more > 0 ? [line('activity-more-row', <Text key="activity-more" dimColor>{`   +${more} more`}</Text>)] : []),
+  ]
+}
+
+// A file picked from the list: the tree opens down to it with the cursor on it, and the preview shows it.
+async function pickTouched($: EngineInterface, path: string) {
+  const t = await read($, fileTree)
+  if (!isTreeChange(t.root, path) || !isWhole(path)) return
+  await listSome($, ancestorsOf(path, t.root).filter(d => !listings.has(d)))
+  await update($, fileTree, q => {
+    const next = reveal(q, path)
+    const rows = rowsOf(next.root, listings, next.open)
+    return { ...next, top: revealed(Math.min(treeTop, Math.max(0, rows.length - treeView)), rows.findIndex(r => norm(r.path) === norm(path)), treeView) }
+  })
+  await openPreview($, path, 'tree')
 }
 
 // The tree as last drawn: its columns (0 when not shown) and the last row its first shown row may be.
@@ -1136,19 +1195,26 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
   // Folders not listed yet (as after a reload) are listed off the drawing, which draws again when they are.
   const missing = shownDirs(t).filter(d => !listings.has(norm(d)))
   if (missing.length) void ask($, { kind: 'list', dirs: missing }).catch(() => undefined)
-  treeView = Math.max(1, bodyRows - 1)
   treeCols = isNarrow ? e.props.bodyColumns : Math.min(30, Math.max(18, Math.round(e.props.bodyColumns * 0.35)))
   const isFound = !!t.query && found?.query === t.query
   const rows: Row[] = !t.query ? rowsOf(t.root, listings, t.open)
     : isFound ? found!.paths.map(path => ({ path, name: basename(path), depth: 0, isDir: false, isOpen: false })) : []
+  // The cursor on a closed folder Claude worked in lists those files under the tree, which gives up the rows they take.
+  const at = e.props.isFocused && t.cursor ? rows.findIndex(r => norm(r.path) === norm(t.cursor)) : -1
+  const recent = at >= 0 && rows[at]!.isDir && !rows[at]!.isOpen ? activityIn(touchLog, rows[at]!.path) : []
+  const listRows = recent.length ? 2 + Math.min(ACTIVITY_MAX, recent.length) + (recent.length > ACTIVITY_MAX ? 1 : 0) : 0
+  activity = recent.slice(0, ACTIVITY_MAX).map(x => x.path)
+  treeView = Math.max(1, bodyRows - 1 - listRows)
   treeEnd = Math.max(0, rows.length - treeView)
   shownRows = rows
-  const top = Math.min(t.top, treeEnd)
+  // The cursor stays in view when the list takes rows from under it.
+  const top = Math.max(Math.min(t.top, treeEnd), listRows && at >= 0 ? at - treeView + 1 : 0)
+  treeTop = top
   drawn = { gen: drawn.gen + 1, rows: rows.slice(top, top + treeView) }
   // Deep folders indent no further than leaves a name room.
   const indent = Math.max(0, Math.floor((treeCols - 14) / 2))
   const marks = git?.root === t.root ? git.marks : undefined
-  const at = (path: string) => path.slice(t.root.length + 1, path.length - basename(path).length - 1)
+  const folderOf = (path: string) => path.slice(t.root.length + 1, path.length - basename(path).length - 1)
   const glows = glowsOf(rows, t.glow, t.root)
   const props: TreeProps = {
     isMoving: IS_MOVING,
@@ -1165,14 +1231,15 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
         ...(e.props.isFocused && t.cursor && !r.isNote && norm(r.path) === norm(t.cursor) ? { isCursor: true as const } : {}),
         ...(r.isNote || mark === 'I' ? { isDim: true as const } : {}),
         ...(mark && mark !== 'I' ? { mark } : {}),
-        ...(t.query && at(r.path) ? { note: printable(at(r.path)).slice(0, 200) } : {}),
+        ...(t.query && folderOf(r.path) ? { note: printable(folderOf(r.path)).slice(0, 200) } : {}),
       }
     }),
   }
   if (t.query && !isFound) props.rows = [{ text: '  searching…', isDim: true }]
   else if (t.query && !rows.length) props.rows = [{ text: '  nothing found', isDim: true }]
   else if (isFound && found!.isCut && top + treeView >= rows.length) props.rows.push({ text: `  in the first ${INDEX_MAX.toLocaleString('en')} files`, isDim: true })
-  const { Box, Button, Client, Input, Text } = $.ui.resolve(e)
+  const ui = $.ui.resolve(e)
+  const { Box, Button, Client, Input, Text } = ui
   const first = isFound ? found!.paths[0] : undefined
   const tree = (
     <Box key="tree-side" flexDirection="column" width={treeCols} flexShrink={0}>
@@ -1186,6 +1253,7 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
         <Button key="tree-keys" plain onPress={() => undefined}><Text dimColor> │</Text></Button>
       </Box>
       <Client key="tree" module="./tree-rows.tsx" width={treeCols} height={treeView} props={props} />
+      {recent.length > 0 && activityList($, ui, rows[at]!.path, recent)}
     </Box>
   )
   return { columns: treeCols, isAlone: isNarrow, tree }
@@ -1809,6 +1877,7 @@ export const register: Register = (on, options) => {
     await listSome($, shownDirs({ ...t, root, open }))
     await update($, fileTree, q => ({ ...q, root, open, glow: {}, top: 0, showFiles: true, query: '', cursor: '' }))
     await startFollowing($).catch(() => undefined)
+    await seedTouches($, root).catch(() => undefined)
     void ask($, { kind: 'git' }).catch(() => undefined)
     await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
     return { text: `Files: ${root}` }
@@ -1827,9 +1896,9 @@ export const register: Register = (on, options) => {
   })
 
   // The tree's keys, while the pane holds them and the tree is shown: arrows and j/k move, enter opens, h/l close and
-  // open, q closes the tree, / goes to the search. Typing in the search is the search's. The answer comes first (50 ms);
-  // listing and opening run after it.
-  on('ui.key', { component: 'Pane', requestId: PANE, key: /^(up|down|left|right|return|[jkhlq/])$/ }, async ($, e, next) => {
+  // open, q closes the tree, / goes to the search, a number picks a row of the list under the tree (else it is the
+  // preview's tab). Typing in the search is the search's. The answer comes first (50 ms); listing and opening run after it.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: /^(up|down|left|right|return|[jkhlq/1-9])$/ }, async ($, e, next) => {
     if (!treeCols || e.ctrl || e.meta || e.shift || (await inSearch($))) return next(e)
     if (e.key === 'q') {
       void closeTree($).catch(() => undefined)
@@ -1839,7 +1908,13 @@ export const register: Register = (on, options) => {
       void $.ui.focus({ requestId: PANE, key: 'search' }).then(r => { if (!r.deny) isSearching = true }).catch(() => undefined)
       return {}
     }
-    const done = keyed(await read($, fileTree), shownRows, e.key, treeView)
+    if (/^\d$/.test(e.key)) {
+      const picked = activity[Number(e.key) - 1]
+      if (!picked) return next(e)
+      void pickTouched($, picked).catch(() => undefined)
+      return {}
+    }
+    const done = keyed({ ...(await read($, fileTree)), top: treeTop }, shownRows, e.key, treeView)
     if (!done) return next(e)
     scrolledAt = Date.now()
     void act($, done).catch(() => undefined)
@@ -1853,7 +1928,7 @@ export const register: Register = (on, options) => {
     // At least three rows a tick, as the transcript moves.
     const by = Math.sign(e.by) * Math.max(3, Math.abs(e.by))
     const { top } = await read($, fileTree)
-    const to = Math.min(Math.max(0, Math.min(top, treeEnd) + by), treeEnd)
+    const to = Math.min(Math.max(0, treeTop + by), treeEnd)
     if (to !== top) await update($, fileTree, t => ({ ...t, top: to }))
     return {}
   })

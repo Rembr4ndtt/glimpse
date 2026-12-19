@@ -103,6 +103,30 @@ export function glowsOf(rows: Row[], glow: FileTree['glow'], root: string) {
   return out
 }
 
+// The files Claude touched this session, oldest first, by path in the one spelling: a touch moves its file last, and a
+// file once changed stays changed.
+export type Touch = { path: string; tone: Tone }
+export function logTouch(log: Map<string, Touch>, path: string, tone: Tone) {
+  const key = norm(path)
+  const was = log.get(key)
+  log.delete(key)
+  log.set(key, { path, tone: was?.tone === 'write' ? 'write' : tone })
+}
+// Those inside a folder, newest first.
+export const activityIn = (log: Map<string, Touch>, dir: string) => [...log.values()].filter(x => inside(dir, x.path) && norm(x.path) !== norm(dir)).reverse()
+
+// A path cut in its middle to `room` characters: its first folder and its name, else its name, else the name's end.
+export function middle(rel: string, room: number) {
+  if (rel.length <= room) return rel
+  const parts = rel.split('/')
+  const name = parts[parts.length - 1]!
+  const tries = parts.length > 2 ? [`${parts[0]}/…/${name}`, `…/${name}`] : [`…/${name}`]
+  return tries.find(t => t.length <= room) ?? `…${name.slice(-Math.max(1, room - 1))}`
+}
+
+// The tree opened down to a file, with the cursor on it.
+export const reveal = (t: FileTree, path: string): FileTree => ({ ...t, open: [...new Set([...t.open.map(norm), ...ancestorsOf(path, t.root)])], cursor: path })
+
 // The person's click. A folder opens or closes; a file is shown instead of the tree in a narrow pane.
 export function press(t: FileTree, path: string, isDir: boolean): FileTree {
   if (!isDir) return { ...t, showFiles: false }
