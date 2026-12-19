@@ -269,8 +269,9 @@ async function learnTerminal($: EngineInterface) {
   const at = { isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' }
   isDirect = opensFiles(at)
   const client = at.isTmux ? await output($, ['tmux', 'display-message', '-p', '#{client_termname}']).catch(() => '') : ''
-  // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, glimpse draws.
-  const flag = await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
+  // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, glimpse draws. Thumbnails
+  // turned off with the setting make it moot.
+  const flag = setting === '0' ? '' : await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
   // Last: where it fails, as in the test kit, which has no version(), the rest is learned.
   const { version, base } = await $.session.version()
   own = { version: base ?? version, setting: setting ?? '', isGhosttyOrKitty: drawsOwnThumbnails({ ...at, client }), isFlagOn: /true/.test(flag) }

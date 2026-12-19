@@ -86,7 +86,7 @@ A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, stat
 
 Paste or drop several pictures and check them before you send. Click one to see it large; `Shift+C` copies it.
 
-Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. glimpse leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen.
+Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. glimpse leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen. Set `CLAUDE_CODE_IMAGE_THUMBNAILS` to `0` (under `"env"` in `settings.json`) and glimpse draws every picture itself, pasted and in replies; the "Image in clipboard" hint stays, since it is Claude Code's and has no switch (measured on 2.1.353).
 
 ![Three pasted pictures show as thumbnails; one is opened large and copied](docs/thumbnails.gif)
 
@@ -186,7 +186,7 @@ Run `/config` and set glimpse's **Palette**:
 - **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line goes with a message each time it comes from somewhere else than the last one: from the Claude app or claude.ai, where files on your computer don't open, Claude sends every file with SendUserFile; typed at the terminal, it shows them as the note says. You can read both in [`register.tsx`](hooks/register.tsx) (`showing`, `FROM_APP`, `FROM_TERMINAL`) and turn them off in `/config`.
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, glimpse reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
-- **Claude Code's settings file:** once per session, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.
+- **Claude Code's settings file:** once per session, unless `CLAUDE_CODE_IMAGE_THUMBNAILS` is `0`, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where glimpse shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached.
