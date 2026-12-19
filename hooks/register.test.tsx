@@ -504,6 +504,27 @@ test('under Remote Control each change of where a message came from gets one lin
   expect(await send('bridge')).toEqual([])
 })
 
+test('with Claude Code\'s thumbnails turned off, its settings file is not read for their flag', async ($, on) => {
+  const greps: string[][] = []
+  let setting = ''
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'grep') greps.push([...e.argv])
+    const stdout = e.argv[0] === 'printenv' ? (e.argv[1] === 'CLAUDE_CODE_IMAGE_THUMBNAILS' ? setting : '/T/') : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  expect(greps.length).toBe(1)
+  setting = '0'
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  expect(greps.length).toBe(1)
+})
+
 test('a picture is written only into a temp folder that was made again if it went missing', async ($, on) => {
   const ran: string[][] = []
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
