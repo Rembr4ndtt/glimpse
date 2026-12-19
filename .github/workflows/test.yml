@@ -45,6 +45,16 @@ jobs:
           claude --version
           echo "Claude Code $(claude --version) on ${{ matrix.name }}" >> "$GITHUB_STEP_SUMMARY"
 
+      # Claude Code draws its own picture thumbnails only behind this flag, and glimpse reads it to step aside. A renamed
+      # flag would break that without a sign, so the newest build must still hold the name glimpse reads.
+      - name: Check Claude Code's thumbnail flag
+        if: runner.os == 'Linux'
+        run: |
+          flag=$(sed -n "s/^const THUMBNAIL_FLAG = '\([^']*\)'.*/\1/p" hooks/register.tsx)
+          [ -n "$flag" ] || { echo "::error::THUMBNAIL_FLAG not found in hooks/register.tsx"; exit 1; }
+          grep -rqaF "$flag" "$(npm root -g)/@anthropic-ai" || { echo "::error::Claude Code $(claude --version) no longer holds $flag: glimpse can't tell whether it draws its own thumbnails"; exit 1; }
+          echo "$flag found in Claude Code $(claude --version)" >> "$GITHUB_STEP_SUMMARY"
+
       - name: Validate
         run: claude plugin validate .
 
