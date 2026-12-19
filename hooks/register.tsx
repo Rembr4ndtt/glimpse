@@ -1191,20 +1191,26 @@ const isMedia = (path: string) => PICTURE.test(path) || VIDEO.test(path) || AUDI
 export const pressable = (text: string, hasPictures: boolean) =>
   [...text.matchAll(/\]\((file:\/\/[^)\s]+)\)/g)].map(m => m[1]!).filter(href => MARKDOWN.test(toPath(href)) || MERMAID.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
 
-// The files of a SendUserFile call as a reply would show them: pictures, video and audio in place, the rest as links. They
-// come from the model: only whole paths of files that exist are kept, a relative one taken from the session's folder.
-async function sentText($: EngineInterface, files: unknown[]) {
+// The files of a SendUserFile call, from the model: only whole paths of files that exist, a relative one taken from the
+// session's folder.
+async function sentPaths($: EngineInterface, files: unknown[]) {
   const named = files.filter((f): f is string => typeof f === 'string')
   const isAbsolute = (f: string) => /^(\/|[A-Za-z]:[\\/])/.test(f)
   const cwd = named.some(f => !isAbsolute(f)) ? await $.session.cwd().catch(() => '') : ''
   const paths = named.flatMap(f => (isAbsolute(f) ? [slashed(f)] : cwd ? [slashed(`${cwd}/${f}`)] : [])).filter(isWhole)
-  const real = (await Promise.all(paths.map(async f => ((await $.fs.exists(f).catch(() => false)) ? f : '')))).filter(Boolean)
-  const target = (f: string) => `file://${f.startsWith('/') ? '' : '/'}${encodeURI(f).replace(/\(/g, '%28').replace(/\)/g, '%29')}`
-  return real.map(f => `${PICTURE.test(f) || VIDEO.test(f) || AUDIO.test(f) ? '!' : ''}[${f.split('/').pop()!.replace(/[[\]]/g, '')}](${target(f)})`).join('\n\n')
+  return (await Promise.all(paths.map(async f => ((await $.fs.exists(f).catch(() => false)) ? f : '')))).filter(Boolean)
 }
+// Files as a reply would show them: pictures, video and audio in place, the rest as links.
+function asReply(paths: string[]) {
+  const target = (f: string) => `file://${f.startsWith('/') ? '' : '/'}${encodeURI(f).replace(/\(/g, '%28').replace(/\)/g, '%29')}`
+  return paths.map(f => `${PICTURE.test(f) || VIDEO.test(f) || AUDIO.test(f) ? '!' : ''}[${f.split('/').pop()!.replace(/[[\]]/g, '')}](${target(f)})`).join('\n\n')
+}
+// A size as Claude Code writes it in its list of sent files.
+export const bytes = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`)
 
 // A reply with pictures, audio or links to local files; undefined leaves it to Claude Code.
-async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>) {
+// `sizes` puts a dim size beside a file's name, for the files of a SendUserFile call.
+async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>, sizes?: Map<string, string>) {
   const hasPictures = await hasDrawing($)
   const all = blocks(e.props.text, C === PALETTES.theme)
   const svgs = hasPictures ? all.flatMap(p => (p.kind === 'image' && SVG.test(p.path) ? [p.path] : [])) : []
@@ -1331,17 +1337,24 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
             </Button>
           </Box>
         </Box>
-        <Box key={`name-${i}-row`} width={columns + 2}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
+        <Box key={`name-${i}-row`} {...(sizes ? {} : { width: columns + 2 })}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
       </Box>
     )
   }
   // The file name under a picture, as a link: it opens the preview pane.
-  const name = (path: string, label: string, i: number) => (
-    <Button key={`name-${i}`} plain label={path} onPress={() => openPreview($, path)}>
-      <Text color={C.link} wrap="truncate-middle">{label}</Text>
-    </Button>
-  )
-  const markdown = (text: string, i: number) =>
+  const name = (path: string, label: string, i: number) => {
+    const button = (
+      <Button key={`name-${i}`} plain label={path} onPress={() => openPreview($, path)}>
+        <Text color={C.link} wrap="truncate-middle">{label}</Text>
+      </Button>
+    )
+    return sizes?.get(path) ? <Box key={`name-${i}-sized`} flexDirection="row">{button}<Text dimColor>{` ${sizes.get(path)}`}</Text></Box> : button
+  }
+  const markdown = (text: string, i: number) => {
+    const size = sizes?.get(toPath(/^\[[^\]]*\]\(([^)\s]+)\)$/.exec(text)?.[1] ?? ''))
+    return size ? <Box key={`md-${i}-sized`} flexDirection="row">{link(text, i)}<Text dimColor>{` ${size}`}</Text></Box> : link(text, i)
+  }
+  const link = (text: string, i: number) =>
     hasLocal(text) ? (
       <Markdown key={`md-${i}`} text={linkable(text)} pressableLinks={pressable(linkable(text), hasPictures)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
     ) : (
@@ -1551,18 +1564,18 @@ export const register: Register = (on, options) => {
     track(e.requestId, e.props.onScreen)
     return (await drawReply($, e)) || next(e)
   })
-  // Where Claude Code draws no thumbnails, the files of a SendUserFile call get none: they are drawn under its list of
-  // them as a reply's would be (CLAUDE_CODE_IMAGE_THUMBNAILS=0 measured on 2.1.353).
+  // Where Claude Code draws no thumbnails, the files of a SendUserFile call are only names: glimpse shows each in their
+  // place as a reply's, with the size Claude Code gave (CLAUDE_CODE_IMAGE_THUMBNAILS=0 measured on 2.1.353). A file it
+  // can't find keeps Claude Code's list whole.
   on('ui.render', { component: 'ToolResult', props: { tool: 'SendUserFile' } }, async ($, e, next) => {
-    const row = await next(e)
-    if (e.surface !== 'terminal' || e.props.isErrored || drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE)) return row
-    const sent = (e.props.output as { attachments?: { path?: unknown }[] } | undefined)?.attachments
-    const text = await sentText($, Array.isArray(sent) ? sent.map(a => a?.path) : [])
-    if (!text) return row
+    if (e.surface !== 'terminal' || e.props.isErrored || drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE)) return next(e)
+    const sent = (e.props.output as { attachments?: { path?: unknown; size?: unknown }[] } | undefined)?.attachments
+    if (!Array.isArray(sent) || !sent.length) return next(e)
+    const paths = await sentPaths($, sent.map(a => a?.path))
+    if (paths.length !== sent.length) return next(e)
     track(e.requestId, e.props.onScreen)
-    const files = await drawReply($, { ...e, props: { ...e.props, text, isFirstOfReply: false } } as never)
-    const { Box } = $.ui.resolve(e)
-    return files ? <Box flexDirection="column">{row}{files}</Box> : row
+    const sizes = new Map(paths.map((f, at) => [f, typeof sent[at]!.size === 'number' ? `(${bytes(sent[at]!.size as number)})` : '']))
+    return (await drawReply($, { ...e, props: { ...e.props, text: asReply(paths), isFirstOfReply: false } } as never, sizes)) || next(e)
   })
   // A drawing with the same rows on screen is not a scroll: a picture has arrived.
 function track(id: string, at?: { first: number; last: number } | null) {
