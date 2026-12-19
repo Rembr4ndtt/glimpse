@@ -1,5 +1,5 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
-import { ancestorsOf, changedIn, dirname, forgetListings, GLOW_MS, glowsOf, inside, join, keyed, listDir, listings, matches, norm, parseStatus, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
+import { activityIn, ancestorsOf, changedIn, dirname, forgetListings, GLOW_MS, glowsOf, inside, join, keyed, listDir, listings, logTouch, matches, middle, norm, parseStatus, press, printable, reveal, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
 import { cut, type TreeRow } from './tree-rows'
 import type { EngineInterface } from 'claude-code'
 import type { FileTree } from '../types'
@@ -418,5 +418,60 @@ test('a code file opened from the tree is shown as highlighted source with line 
   await click(ui, 1)
   expect(await ui.find({ type: 'Code' })).toBeUndefined()
   expect(await ui.find({ type: 'Text', text: /b\.bin has no preview here/ })).toBeDefined()
+  await ui.unmount()
+})
+
+test('the files Claude touched in a folder, newest first, a change staying a change; a long path cut in its middle', () => {
+  const log = new Map()
+  logTouch(log, '/p/docs/a.md', 'write')
+  logTouch(log, '/p/docs/b.md', 'read')
+  logTouch(log, '/p/src/x.ts', 'read')
+  logTouch(log, '/p/docs/a.md', 'read')
+  expect(activityIn(log, '/p/docs')).toEqual([{ path: '/p/docs/a.md', tone: 'write' }, { path: '/p/docs/b.md', tone: 'read' }])
+  expect(activityIn(log, '/p/do')).toEqual([])
+  expect(middle('report/notes.txt', 20)).toBe('report/notes.txt')
+  expect(middle('report/2026/dec/notes.txt', 20)).toBe('report/…/notes.txt')
+  expect(middle('a-long-folder-name/2026/notes.txt', 16)).toBe('…/notes.txt')
+  expect(middle('report/a-very-long-file-name.txt', 10)).toBe('…-name.txt')
+  // Picking one opens every folder down to it and puts the cursor on it.
+  expect(reveal({ ...empty, open: ['/p/src'] }, '/p/docs/report/notes.txt')).toEqual({ ...empty, open: ['/p/src', '/p/docs/report', '/p/docs'], cursor: '/p/docs/report/notes.txt' })
+})
+
+test('the cursor on a closed folder Claude worked in lists its files under the tree; a row opens the file there', async ($, on) => {
+  const { said } = transcript(on)
+  const use = (id: string, tool: string, file: string) => said({ role: 'assistant', toolUses: [{ tool_use_id: id, tool, input: { file_path: file }, text: 'ok' }] })
+  // Before /tree, still this session.
+  use('b0', 'Read', '/p/docs/b.md')
+  const files = Object.fromEntries(['a', 'b', 'c', 'd', 'e', 'f'].map(n => [`/p/docs/${n}.md`, 1]))
+  const d = await openTree($, on, { ...files, '/p/docs/report/2026/notes.txt': 1, '/p/z.md': 1 })
+  const ui = await mountPane($, 200)
+  const clock = await startSession($, d)
+  use('t1', 'Edit', '/p/docs/c.md')
+  use('t2', 'Read', '/p/docs/d.md')
+  use('t3', 'Write', '/p/docs/e.md')
+  use('t4', 'Read', '/p/docs/f.md')
+  use('t5', 'Edit', '/p/docs/a.md')
+  use('t6', 'Read', '/p/docs/a.md')
+  use('t7', 'Read', '/p/docs/report/2026/notes.txt')
+  await clock.advance(1000)
+  const height = async () => (await ui.find({ type: 'Client' }))?.props?.height
+  expect(await height()).toBe(29)
+  // Open, then closed again: the cursor stays on it.
+  await click(ui, 0)
+  await click(ui, 0)
+  expect(await ui.find({ key: 'activity-head' })).toMatchObject({ text: ' docs/ · touched by Claude' })
+  const listed = await Promise.all([0, 1, 2, 3, 4].map(async i => (await ui.find({ key: `activity-${i}` }))?.text.replace(/ +/g, ' ')))
+  expect(listed).toEqual([' 1 report/…/notes.txt read', ' 2 a.md changed', ' 3 f.md read', ' 4 e.md changed', ' 5 d.md read'])
+  expect((await ui.find({ key: 'activity-more' }))?.text).toMatch(/^ +\+2 more$/)
+  // The rows it takes come off the tree.
+  expect(await height()).toBe(21)
+  await ui.press({ key: 'activity-0' })
+  const path = '/p/docs/report/2026/notes.txt'
+  expect(d.state.preview().tabs).toEqual([path])
+  expect(d.state.tree()).toMatchObject({ cursor: path, open: ['/p/docs/report/2026', '/p/docs/report', '/p/docs'] })
+  const rows = (await treeProps(ui)).rows
+  expect(rows.find(r => r.isCursor)?.text).toBe('        notes.txt')
+  expect(await ui.find({ key: 'activity-head' })).toBeUndefined()
+  expect(await height()).toBe(29)
   await ui.unmount()
 })
