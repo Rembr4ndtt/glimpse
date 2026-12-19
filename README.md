@@ -138,6 +138,9 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `o` | Open the file in its own app |
 | `[` `]` | Previous and next PDF page |
 | `1` to `9` | Switch tabs |
+| `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits; `[−]` and `[+]` beside its size do the same with the mouse |
+| `0` | Fit the picture to the preview again |
+| `h` `l`, `←` `→` | Move a zoomed picture left and right; `j` `k`, the arrows up and down and the wheel move it up and down |
 
 If the prompt has text in it, click the preview once before using a key other than `Esc`.
 

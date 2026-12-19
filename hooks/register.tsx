@@ -28,6 +28,8 @@ const enlarged = atom({ plugin: 'glimpse', key: 'enlarged' } as const, '')
 const preview = atom({ plugin: 'glimpse', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
 // The PDF page shown, and the active file's modification time: a save redraws the pane.
 const pdfPageAt = atom({ plugin: 'glimpse', key: 'pdfPage' } as const, 1)
+// The preview picture's zoom, as a share of fitting the pane, and how far a wider one is moved left, in columns.
+const zoomAt = atom({ plugin: 'glimpse', key: 'zoom' } as const, { z: 1, x: 0 })
 const seen = atom({ plugin: 'glimpse', key: 'seen' } as const, 0)
 // Counts replies whose pictures are ready: one that drew their empty places reads it, so it is drawn again with them.
 const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
@@ -778,6 +780,22 @@ const keepKeys = ($: EngineInterface, run: () => unknown) => async () => {
   await run()
 }
 
+const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
+// A zoom key's new zoom: + or = in, - out, 0 fits; h l and the side arrows move a picture wider than the pane, by at most
+// `max` columns. undefined: not a zoom key, or nothing to move.
+export function zoomed(key: string, at: { z: number; x: number }, max: number) {
+  const step = Math.max(0, ZOOMS.indexOf(at.z))
+  if (key === '+' || key === '=') return { ...at, z: ZOOMS[Math.min(ZOOMS.length - 1, step + 1)]! }
+  if (key === '-') return { ...at, z: ZOOMS[Math.max(0, step - 1)]! }
+  if (key === '0') return { z: 1, x: 0 }
+  if (max && (key === 'h' || key === 'left')) return { ...at, x: Math.max(0, at.x - 4) }
+  if (max && (key === 'l' || key === 'right')) return { ...at, x: Math.min(max, at.x + 4) }
+  return undefined
+}
+// What the preview drew last, for its keys: whether its picture zooms, how far it moves sideways, and whether it is taller
+// than the pane, which then scrolls it.
+let zoomView = { isZoomable: false, panMax: 0, isTall: false }
+
 // Opens a file in the preview pane: a new tab, or the one that holds it already.
 async function openPreview($: EngineInterface, path: string) {
   if (!isWhole(path)) return
@@ -786,6 +804,7 @@ async function openPreview($: EngineInterface, path: string) {
     return at >= 0 ? { ...p, active: at } : { ...p, tabs: [...p.tabs, path], active: p.tabs.length }
   })
   await update($, pdfPageAt, () => 1)
+  await update($, zoomAt, () => ({ z: 1, x: 0 }))
   await openPane($)
 }
 
@@ -1621,6 +1640,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
     // One column of room on each side, and a row above and below the picture.
     const columns = Math.max(10, e.props.bodyColumns - 2)
     const isPicture = PICTURE.test(path)
+    const isZoomable = canShow && isPicture
+    const zoom = isZoomable ? await read($, zoomAt) : { z: 1, x: 0 }
     const named = (key: string, what: string) => <Text><Text color="permission">{key}</Text><Text dimColor>: {what}</Text></Text>
     // As wide as the words it stands in for, so nothing moves.
     const done = await read($, copied)
@@ -1643,6 +1664,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
       ...has(pages > 1, 12, () => <Button key="pdf-prev" plain hotkey="[" onPress={() => turn(-1)}><Text dimColor>prev page</Text></Button>),
       ...has(pages > 1, 12, () => <Button key="pdf-next" plain hotkey="]" onPress={() => turn(1)}><Text dimColor>next page</Text></Button>),
       ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
+      ...has(isZoomable, 9, () => named('+/-', 'zoom')),
+      ...has(isZoomable, 6, () => named('0', 'fit')),
     ]
     const lines = wrapped(p.tabs.map(t => short(t).length + 6), columns) + 1 + (p.showPath ? Math.ceil(path.length / columns) : 0) + wrapped(keys.map(k => k.wide + 3), columns)
     const bodyRows = e.props.scroll?.bodyRows ?? (e.viewport?.rows ?? 30) - 4
@@ -1663,7 +1686,20 @@ function track(id: string, at?: { first: number; last: number } | null) {
     let why = ''
     const pdf = isPdf && !isDragged ? await ask($, { kind: 'pdf', path, page: await read($, pdfPageAt), mtime, box }).catch((err: Error) => { why = err.message.split('\n')[0] ?? ''; return undefined }) : undefined
     const picture = isDragged && isDirect ? held!.picture : isPdf ? pdf?.picture : canShow && !isDragged ? await ask($, { kind: 'png', path, budget: WHOLE, box }).catch(() => undefined) : undefined
-    const cells = picture && inCells(picture, room, cell)
+    const fitted = picture && inCells(picture, room, cell)
+    const cells = fitted && { width: Math.max(1, Math.round(fitted.width * zoom.z)), height: Math.max(1, Math.round(fitted.height * zoom.z)) }
+    // Larger, it is drawn from a picture converted at that size once it is ready; until then the fitted one, scaled.
+    const zoomBox = { width: Math.round(box.width * zoom.z), height: Math.round(box.height * zoom.z) }
+    const sharp = zoom.z > 1 && picture && !isDragged ? finished.get(keyOf(path, WHOLE, zoomBox)) : undefined
+    if (zoom.z > 1 && picture && !isDragged && !finished.has(keyOf(path, WHOLE, zoomBox))) {
+      await read($, loaded)
+      void ask($, { kind: 'png', path, budget: WHOLE, box: zoomBox }).then(() => update($, loaded, n => n + 1)).catch(() => undefined)
+    }
+    const panMax = cells ? Math.max(0, cells.width - room.width) : 0
+    const isTall = !!cells && cells.height > room.height
+    zoomView = { isZoomable, panMax, isTall }
+    const shift = Math.min(zoom.x, panMax)
+    const setZoom = (key: string) => update($, zoomAt, at => zoomed(key, at, panMax) ?? at)
     const size = isDragged ? held!.size : isPdf ? (pdf ? `page ${pdf.page} / ${pdf.pages}` : '') : canShow ? await once(infos, $, `${path}@${mtime}`, () => ask($, { kind: 'size', path })).catch(() => { infos.delete(`${path}@${mtime}`); return '' }) : ''
     if (picture) held = { path, size, picture }
     // shortcut: a long md shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
@@ -1680,7 +1716,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
       return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
     }).then(async () => ((await read($, preview)).tabs.length ? undefined : $.ui.close({ id: PANE })))
     return (
-      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
+      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && !isTall && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
         <Box flexDirection="row" flexWrap="wrap">
           {p.tabs.map((tab, i) => (
             <Box key={`tab-${i}-box`} flexDirection="row" marginRight={1}>
@@ -1691,7 +1727,13 @@ function track(id: string, at?: { first: number; last: number } | null) {
             </Box>
           ))}
         </Box>
-        <Text dimColor>{[ext, size].filter(Boolean).join(' · ')}</Text>
+        <Box flexDirection="row">
+          <Text dimColor>{[ext, size].filter(Boolean).join(' · ')}</Text>
+          {isZoomable && <Text dimColor> · </Text>}
+          {isZoomable && <Button key="zoom-out" plain label="zoom out" onPress={() => setZoom('-')}><Text dimColor>[−]</Text></Button>}
+          {isZoomable && <Text dimColor>{` ${Math.round(zoom.z * 100)}% `}</Text>}
+          {isZoomable && <Button key="zoom-in" plain label="zoom in" onPress={() => setZoom('+')}><Text dimColor>[+]</Text></Button>}
+        </Box>
         {p.showPath && <Text color={C.code}>{path}</Text>}
         {md !== undefined ? (
           <Box overflowY="scroll" flexDirection="column">
@@ -1700,7 +1742,10 @@ function track(id: string, at?: { first: number; last: number } | null) {
           </Box>
         ) : (
           <Box flexGrow={1} flexDirection="column" justifyContent="center" alignItems="center" overflow="hidden">
-            {isDragged && !picture ? undefined : picture && cells ? <Image source={sourceOf(picture)} columns={cells.width} rows={cells.height} alt={path} />
+            {isDragged && !picture ? undefined : picture && cells && (panMax || isTall) ? (
+              // Wider than the pane: a window as wide as the pane over it, moved by h l; taller: the pane scrolls it.
+              <Box width={room.width} overflow="hidden"><Box marginLeft={-shift} flexShrink={0} width={cells.width}><Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} /></Box></Box>
+            ) : picture && cells ? <Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} />
               : <Text dimColor>{canShow || isMd ? `Cannot read ${name(path)}${why ? ` (${why})` : ''}` : `${name(path)} has no preview here; o opens it.`}</Text>}
           </Box>
         )}
@@ -1719,6 +1764,15 @@ function track(id: string, at?: { first: number; last: number } | null) {
     const path = p.tabs[p.active]
     if (!path || !PICTURE.test(path) || !(await draws($, path))) return next(e)
     void copyPicture($, path)
+    return {}
+  })
+
+  // Zoom keys, and h j k l over a zoomed picture: j k scroll the pane as the down and up arrows do.
+  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (e.ctrl || e.meta || !zoomView.isZoomable) return next(e)
+    if (zoomView.isTall && (e.key === 'j' || e.key === 'k')) return next({ ...e, action: e.key === 'j' ? 'pane:scrollDown' : 'pane:scrollUp' })
+    if (!zoomed(e.key, { z: 1, x: 0 }, zoomView.panMax)) return next(e)
+    void update($, zoomAt, at => zoomed(e.key, at, zoomView.panMax) ?? at)
     return {}
   })
 
