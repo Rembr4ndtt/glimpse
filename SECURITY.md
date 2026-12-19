@@ -1,14 +1,14 @@
 # Security
 
-Please report a vulnerability [privately on GitHub](https://github.com/Rembr4ndtt/jendela/security/advisories/new), not in a public issue. Say what you did, what happened, and on which system.
+Please report a vulnerability [privately on GitHub](https://github.com/Rembr4ndtt/glimpse/security/advisories/new), not in a public issue. Say what you did, what happened, and on which system.
 
 Only the latest version gets fixes, so update first and check that it still happens.
 
 ## What counts
 
-jendela treats the text of a reply as untrusted, since it can quote a web page or a file someone else wrote. These are vulnerabilities:
+glimpse treats the text of a reply as untrusted, since it can quote a web page or a file someone else wrote. These are vulnerabilities:
 
-- a reply, or a file you open, makes jendela run a command, or write or delete a file outside its own temp folder
+- a reply, or a file you open, makes glimpse run a command, or write or delete a file outside its own temp folder
 - anything is sent over the network
 - another account on the computer can read your pasted pictures
 

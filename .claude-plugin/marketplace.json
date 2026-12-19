@@ -1,15 +1,15 @@
 {
-  "name": "jendela",
-  "description": "jendela, a Claude Code mod for the terminal",
+  "name": "glimpse",
+  "description": "glimpse, a Claude Code mod for the terminal",
   "owner": {
     "name": "Rembr4ndtt"
   },
   "plugins": [
     {
-      "name": "jendela",
+      "name": "glimpse",
       "source": {
         "source": "url",
-        "url": "https://github.com/Rembr4ndtt/jendela.git",
+        "url": "https://github.com/Rembr4ndtt/glimpse.git",
         "ref": "release"
       },
       "description": "Framed code, inline pictures, thumbnails and a side preview for Markdown and PDF"

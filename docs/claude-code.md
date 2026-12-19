@@ -1,13 +1,13 @@
 # What an update of Claude Code can break
 
-jendela runs inside Claude Code and leans on how it behaves. When something breaks after an update, find what you see here first. Last checked with Claude Code 2.1.348.
+glimpse runs inside Claude Code and leans on how it behaves. When something breaks after an update, find what you see here first. Last checked with Claude Code 2.1.348.
 
 ## Start here
 
 Every day, and by hand from the Actions tab, the `Test` workflow runs these checks against the newest Claude Code on Linux, macOS and Windows; its summary names the version. A red run is the cue to read this page.
 
 1. `claude --version`, then `claude plugin validate .` and `claude plugin test`. They catch a changed plugin API.
-2. `claude --plugin-dir . --debug-file debug.txt`, do what fails, then search `debug.txt` for `jendela`. A hook that was skipped or refused says why.
+2. `claude --plugin-dir . --debug-file debug.txt`, do what fails, then search `debug.txt` for `glimpse`. A hook that was skipped or refused says why.
 3. Try the same without the plugin. If it still happens, it isn't ours.
 
 ## Not promised anywhere

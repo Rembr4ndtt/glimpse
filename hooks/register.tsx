@@ -19,20 +19,20 @@ let C: Palette = PALETTES.theme!
 const WAVE = '#89b4fa'
 const PANE = 'preview'
 // The copy button just pressed, shown as ✓ for two seconds.
-const copied = atom({ plugin: 'jendela', key: 'copied' } as const, '')
+const copied = atom({ plugin: 'glimpse', key: 'copied' } as const, '')
 // The audio file playing now, '' when none.
-const playing = atom({ plugin: 'jendela', key: 'playing' } as const, '')
+const playing = atom({ plugin: 'glimpse', key: 'playing' } as const, '')
 // The reply picture shown twice as large, as `requestId:index`; '' when none.
-const enlarged = atom({ plugin: 'jendela', key: 'enlarged' } as const, '')
+const enlarged = atom({ plugin: 'glimpse', key: 'enlarged' } as const, '')
 // The files open in the preview pane, as tabs.
-const preview = atom({ plugin: 'jendela', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
+const preview = atom({ plugin: 'glimpse', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
 // The PDF page shown, and the active file's modification time: a save redraws the pane.
-const pdfPageAt = atom({ plugin: 'jendela', key: 'pdfPage' } as const, 1)
-const seen = atom({ plugin: 'jendela', key: 'seen' } as const, 0)
+const pdfPageAt = atom({ plugin: 'glimpse', key: 'pdfPage' } as const, 1)
+const seen = atom({ plugin: 'glimpse', key: 'seen' } as const, 0)
 // Counts replies whose pictures are ready: one that drew their empty places reads it, so it is drawn again with them.
-const loaded = atom({ plugin: 'jendela', key: 'loaded' } as const, 0)
+const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
 // The pictures in the prompt draft, by their [Image #n] token, shown above the prompt as Codex does.
-const pasted = atom({ plugin: 'jendela', key: 'pasted' } as const, [] as Pasted[])
+const pasted = atom({ plugin: 'glimpse', key: 'pasted' } as const, [] as Pasted[])
 
 export type Span = { text: string; kind: 'plain' | 'bold' | 'code' }
 export type Block =
@@ -163,11 +163,11 @@ const isMac = async ($: EngineInterface) => (await platform($)) === 'macos'
 // macOS reads pictures with the sips it ships; Linux does all of it with ffmpeg, so without ffmpeg files are links there.
 // Looked up once, when the session starts: a program started while something is drawn is stopped when that drawing is done.
 // Reading the answer makes whatever was drawn before it came draw again.
-const hasFfmpeg = atom({ plugin: 'jendela', key: 'hasFfmpeg' } as const, false)
+const hasFfmpeg = atom({ plugin: 'glimpse', key: 'hasFfmpeg' } as const, false)
 // sips on macOS reads SVG. Linux draws it with rsvg-convert where it is installed, else with ffmpeg where it has librsvg, as
 // Ubuntu's does; that one gets an SVG right only when it states its width and height (one with only a viewBox came out
 // 2400 × 100), so any other stays a link.
-const hasRsvg = atom({ plugin: 'jendela', key: 'hasRsvg' } as const, false)
+const hasRsvg = atom({ plugin: 'glimpse', key: 'hasRsvg' } as const, false)
 async function hasDrawing($: EngineInterface) {
   const on = await platform($)
   return on === 'linux' ? read($, hasFfmpeg) : on === 'macos'
@@ -216,13 +216,13 @@ const output = async ($: EngineInterface, argv: string[]) => (await $.process.ru
 const macRoot = async ($: EngineInterface) => {
   const base = (await output($, ['printenv', 'TMPDIR'])) || (await output($, ['getconf', 'DARWIN_USER_TEMP_DIR']))
   if (!base) throw new Error('no temp folder of your own')
-  return `${base.replace(/\/$/, '')}/jendela`
+  return `${base.replace(/\/$/, '')}/glimpse`
 }
 let tempDir: Promise<string> | undefined
 async function temp($: EngineInterface) {
   const dir = await (tempDir ??= (async () => {
     if (!(await isMac($))) {
-      const dir = await output($, ['mktemp', '-d', '/tmp/jendela-XXXXXXXXXX'])
+      const dir = await output($, ['mktemp', '-d', '/tmp/glimpse-XXXXXXXXXX'])
       if (!dir) throw new Error('no temp folder of your own')
       return dir
     }
@@ -269,7 +269,7 @@ async function learnTerminal($: EngineInterface) {
   const at = { isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' }
   isDirect = opensFiles(at)
   const client = at.isTmux ? await output($, ['tmux', 'display-message', '-p', '#{client_termname}']).catch(() => '') : ''
-  // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, jendela draws.
+  // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, glimpse draws.
   const flag = await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
   // Last: where it fails, as in the test kit, which has no version(), the rest is learned.
   const { version, base } = await $.session.version()
@@ -279,10 +279,10 @@ async function learnTerminal($: EngineInterface) {
 export const drawsOwnThumbnails = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string; client: string }) =>
   (!t.isRemote && t.program === 'ghostty') || /ghostty|kitty/.test(t.isTmux ? t.client : t.term)
 // Claude Code draws thumbnails of pictures itself in fullscreen, in Ghostty and kitty, unless CLAUDE_CODE_IMAGE_THUMBNAILS is
-// 0: of pasted ones since 2.1.346, of ones Claude reads since 2.1.347 (measured on 2.1.352). There jendela draws neither.
+// 0: of pasted ones since 2.1.346, of ones Claude reads since 2.1.347 (measured on 2.1.352). There glimpse draws neither.
 // Over ssh TERM_PROGRAM stays behind but TERM comes along, and Claude Code draws its thumbnails there too (measured).
 // Unless CLAUDE_CODE_IMAGE_THUMBNAILS is 1, they also wait on a feature flag Claude Code gets only with a sign-in and keeps
-// in .claude.json: signed out none were drawn, and with that one flag copied in they were (2.1.352). Not found: jendela draws.
+// in .claude.json: signed out none were drawn, and with that one flag copied in they were (2.1.352). Not found: glimpse draws.
 const THUMBNAIL_FLAG = 'tengu_curried_ember'
 type Own = { version: string; setting: string; isGhosttyOrKitty: boolean; isFlagOn: boolean }
 let own: Own = { version: '', setting: '', isGhosttyOrKitty: false, isFlagOn: false }
@@ -1375,7 +1375,7 @@ export const register: Register = (on, options) => {
       if (!e.surfaces.includes('terminal')) return { sections }
       // The note is fixed at its first render, so it waits for the ffmpeg answer. Remote Control is told per message (FROM_APP).
       await findFfmpeg($).catch(() => undefined)
-      return { sections: [...sections, { id: 'jendela:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
+      return { sections: [...sections, { id: 'glimpse:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
     })
   }
   on('prompt.edit', async ($, e, next) => {
