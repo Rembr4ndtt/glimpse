@@ -516,22 +516,22 @@ test('files Claude sends with SendUserFile are drawn under its row, a picture in
   on('fs.exists', (_, e) => ({ value: !(e as { path: string }).path.includes('gone') }) as never)
   on('fs.read', () => ({ value: { base64: '' } }) as never)
   // Claude Code's own row, kept above what glimpse adds.
-  on('ui.render', { component: 'ToolUse' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own row</Text> })
-  const mount = (files: unknown, extra = {}) => $.ui.mount({
-    plugin: 'glimpse', component: 'ToolUse', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
-    props: { tool_use_id: 't1', tool: 'SendUserFile', input: { files }, isRunning: false, isErrored: false, isInterrupted: false, ...extra },
+  on('ui.render', { component: 'ToolResult' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own row</Text> })
+  const mount = (paths: unknown[], extra = {}) => $.ui.mount({
+    plugin: 'glimpse', component: 'ToolResult', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
+    props: { tool_use_id: 't1', tool: 'SendUserFile', output: { attachments: paths.map(path => ({ path, size: 1, isImage: false })) }, isErrored: false, ...extra },
   } as never)
-  const ui = await mount(['/w/shot.png', 'notes.md', '/w/gone.png', '-rf'])
+  const ui = await mount(['/w/shot.png', 'notes.md', '/w/gone.png', '-rf', 7])
   expect((await ui.find({ type: 'Text', text: 'own row' }))?.text).toBe('own row')
   expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
   expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/notes.md'])
   await ui.press({ key: 'name-0' })
   expect(opened).toEqual(['preview'])
   await ui.unmount()
-  // While it runs, or when it failed, Claude Code's row stands alone.
-  const running = await mount(['/w/shot.png'], { isRunning: true })
-  expect(await running.find({ type: 'Image' })).toBeUndefined()
-  await running.unmount()
+  // A call that failed keeps Claude Code's row alone.
+  const failed = await mount(['/w/shot.png'], { isErrored: true })
+  expect(await failed.find({ type: 'Image' })).toBeUndefined()
+  await failed.unmount()
 })
 
 test('with Claude Code\'s thumbnails turned off, its settings file is not read for their flag', async ($, on) => {
