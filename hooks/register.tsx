@@ -1491,8 +1491,6 @@ export const register: Register = (on, options) => {
     ownPastes.clear()
     above = thumbsAbove()
     lastRow = undefined
-    // The next conversation never heard the last sender line.
-    lastFrom = undefined
     // On macOS a plugin loaded anew takes the folder over.
     const goesOn = e.reason === 'clear' || e.reason === 'resume' || (e.reason === 'unload' && (await isMac($)))
     if (!goesOn && tempDir) await tempDir.then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
@@ -1500,7 +1498,13 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last sender line; a compaction may drop it.
+  on('session.compact', async ($, e, next) => {
+    if (e.trigger !== 'precompute' && !e.agentId) lastFrom = undefined
+    return next(e)
+  })
   on('session.load', async ($, e, next) => {
+    lastFrom = undefined
     const done = await next(e)
     void measureSession($).catch(() => undefined)
     return done
