@@ -8,9 +8,8 @@ export type Listings = Map<string, Entry[] | null>
 // `isNote`: a line in place of a folder's entries that could not be listed.
 export type Row = { path: string; name: string; depth: number; isDir: boolean; isOpen: boolean; isNote?: boolean }
 
-// How long a touched row glows, and how long a folder opened only to show it stays open after the last touch.
+// How long a touched row glows.
 export const GLOW_MS = 2700
-export const CLOSE_MS = 6000
 // Never listed: git's own folder and Finder's notes.
 const HIDDEN = new Set(['.git', '.DS_Store'])
 // What one search walks at most, and how deep.
@@ -77,41 +76,39 @@ export function rowsOf(root: string, listed: Listings, open: string[]): Row[] {
 // A name as drawn: control characters, which would move the cursor, as '?'.
 export const printable = (name: string) => name.replace(/[\0-\x1f\x7f-\x9f]/g, '?')
 
-// A file Claude read or changed glows, and its closed folders open; those close again CLOSE_MS after their last touch.
+// A file Claude read or changed glows; no folder opens for it.
 export function touch(t: FileTree, paths: string[], tone: Tone, now: number): FileTree {
   const within = paths.map(norm).filter(p => t.root && p !== norm(t.root) && inside(t.root, p))
   if (!within.length) return t
-  const open = new Set(t.open.map(norm))
-  const auto = { ...t.auto }
   const glow = { ...t.glow }
-  for (const p of within) {
-    glow[p] = { tone, until: now + GLOW_MS }
-    for (const dir of ancestorsOf(p, t.root)) {
-      if (open.has(dir) && !(dir in auto)) continue
-      open.add(dir)
-      auto[dir] = now + CLOSE_MS
-    }
-  }
-  return { ...t, open: [...open], auto, glow }
+  for (const p of within) glow[p] = { tone, until: now + GLOW_MS }
+  return { ...t, glow }
 }
 
-// Ends what has run its time: glows, and folders opened only to show a touch. The same tree when nothing ended.
+// Ends the glows that have run their time. The same tree when none ended.
 export function settle(t: FileTree, now: number): FileTree {
   const glow = Object.entries(t.glow).filter(([, g]) => g.until > now)
-  const shut = Object.keys(t.auto).filter(d => t.auto[d]! <= now)
-  if (!shut.length && glow.length === Object.keys(t.glow).length) return t
-  const auto = Object.fromEntries(Object.entries(t.auto).filter(([d]) => !shut.includes(d)))
-  return { ...t, glow: Object.fromEntries(glow), auto, open: t.open.filter(d => !shut.includes(norm(d))) }
+  return glow.length === Object.keys(t.glow).length ? t : { ...t, glow: Object.fromEntries(glow) }
 }
 
-// The person's click. A folder opens or closes; it and the folders around what was clicked are theirs from now on,
-// so they no longer close by themselves.
+// The glow each shown row carries, by its path in the one spelling: a file's own, or for a closed folder that of the
+// files glowing inside it, orange over purple.
+export function glowsOf(rows: Row[], glow: FileTree['glow'], root: string) {
+  const shown = new Map(rows.map(r => [norm(r.path), r]))
+  const out = new Map<string, Tone>()
+  for (const [p, g] of Object.entries(glow)) {
+    const at = [p, ...ancestorsOf(p, root)].find(d => shown.has(d) && (d === p || !shown.get(d)!.isOpen))
+    if (at && out.get(at) !== 'write') out.set(at, g.tone)
+  }
+  return out
+}
+
+// The person's click. A folder opens or closes; a file is shown instead of the tree in a narrow pane.
 export function press(t: FileTree, path: string, isDir: boolean): FileTree {
-  const auto = Object.fromEntries(Object.entries(t.auto).filter(([d]) => !inside(d, path)))
-  if (!isDir) return { ...t, auto, showFiles: false }
+  if (!isDir) return { ...t, showFiles: false }
   const p = norm(path)
   const open = t.open.map(norm)
-  return { ...t, auto, open: open.includes(p) ? open.filter(d => d !== p) : [...open, p] }
+  return { ...t, open: open.includes(p) ? open.filter(d => d !== p) : [...open, p] }
 }
 
 // A key while the tree has the keys, over the rows it shows in a view of `view` rows: arrows and j/k move the cursor,

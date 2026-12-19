@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
 import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
-import { ancestorsOf, basename, changedIn, dirname, forgetListings, gitStatus, indexOf, INDEX_MAX, inside, keyed, listDir, listings, matches, norm, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row } from './tree'
+import { ancestorsOf, basename, changedIn, dirname, forgetListings, gitStatus, glowsOf, indexOf, INDEX_MAX, inside, keyed, listDir, listings, matches, norm, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row } from './tree'
 import type { TreeProps, TreeRow } from './tree-rows'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
@@ -36,7 +36,7 @@ const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
 // The pictures in the prompt draft, by their [Image #n] token, shown above the prompt as Codex does.
 const pasted = atom({ plugin: 'glimpse', key: 'pasted' } as const, [] as Pasted[])
 // The file tree /tree shows left of the preview, in the same pane.
-const fileTree = atom({ plugin: 'glimpse', key: 'tree' } as const, { root: '', open: [], auto: {}, glow: {}, top: 0, showFiles: true, tab: '', query: '', cursor: '' } as FileTree, { shape: 'tree-3' })
+const fileTree = atom({ plugin: 'glimpse', key: 'tree' } as const, { root: '', open: [], glow: {}, top: 0, showFiles: true, tab: '', query: '', cursor: '' } as FileTree, { shape: 'tree-4' })
 // Counts changes to what the tree's listings and git's letters show, which live outside the state: a drawing reads it.
 const treeSeen = atom({ plugin: 'glimpse', key: 'treeSeen' } as const, 0)
 // The glow runs along a touched name; false makes it a still color.
@@ -824,19 +824,20 @@ async function gitDone($: EngineInterface) {
   if (root && (await readGit($, root))) await redraw($)
 }
 
-// Rows glow, their closed folders open, and the newest is scrolled into view unless the person just scrolled the tree.
+// Rows glow, or the closed folders holding them, and the newest is scrolled into view unless the person just scrolled
+// the tree.
 async function glowAt($: EngineInterface, paths: string[], tone: Tone) {
   const t = await read($, fileTree)
   const within = paths.filter(p => isTreeChange(t.root, p))
   if (!within.length) return
-  await listSome($, within.flatMap(p => ancestorsOf(p, t.root)).filter(d => !listings.has(d)))
   const now = Date.now()
   await update($, fileTree, q => {
     const lit = touch(q, within, tone, now)
     if (lit.query || now - scrolledAt < QUIET_MS) return lit
     const rows = rowsOf(lit.root, listings, lit.open)
     const last = norm(within[within.length - 1]!)
-    return { ...lit, top: revealed(Math.min(lit.top, Math.max(0, rows.length - treeView)), rows.findIndex(r => norm(r.path) === last), treeView) }
+    const at = [last, ...ancestorsOf(last, lit.root)].map(p => rows.findIndex(r => norm(r.path) === p)).find(i => i >= 0) ?? -1
+    return { ...lit, top: revealed(Math.min(lit.top, Math.max(0, rows.length - treeView)), at, treeView) }
   })
 }
 
@@ -1092,11 +1093,11 @@ xhtml xjb xl xls xlsx xml xpath xq xqm xquery xsd xsl yaml yml zep zephir zone z
 `.split(/\s+/))
 
 // What a click or a key does: a folder is listed before it opens, then the tree takes what the press changed, then a
-// file is shown. Glows and folders opened for a touch may have moved meanwhile, so they are left as they are.
+// file is shown. Glows may have moved meanwhile, so they are left as they are.
 async function act($: EngineInterface, done: { tree: FileTree; list?: string; open?: string }) {
   if (done.list) await listSome($, [done.list])
-  const { open, auto, cursor, top, showFiles } = done.tree
-  await update($, fileTree, q => ({ ...q, open, auto, cursor, top, showFiles }))
+  const { open, cursor, top, showFiles } = done.tree
+  await update($, fileTree, q => ({ ...q, open, cursor, top, showFiles }))
   if (done.open) await openPreview($, done.open, 'tree')
 }
 
@@ -1148,16 +1149,17 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
   const indent = Math.max(0, Math.floor((treeCols - 14) / 2))
   const marks = git?.root === t.root ? git.marks : undefined
   const at = (path: string) => path.slice(t.root.length + 1, path.length - basename(path).length - 1)
+  const glows = glowsOf(rows, t.glow, t.root)
   const props: TreeProps = {
     isMoving: IS_MOVING,
     gen: drawn.gen,
     rows: drawn.rows.map((r): TreeRow => {
       const mark = marks && !r.isNote ? statusOf(marks, t.root, r.path) : undefined
-      const glow = t.glow[norm(r.path)]
+      const glow = glows.get(norm(r.path))
       // A Client's props hold no undefined; a name is cut to what any pane shows.
       return {
         text: r.isNote ? `${'  '.repeat(Math.min(r.depth, indent))}  ${r.name}` : `${'  '.repeat(Math.min(r.depth, indent))}${r.isDir ? (r.isOpen ? '▾ ' : '▸ ') : '  '}${printable(r.name).slice(0, 200)}`,
-        ...(glow ? { tone: glow.tone } : {}),
+        ...(glow ? { tone: glow } : {}),
         ...(shown && norm(r.path) === norm(shown) ? { isShown: true as const } : {}),
         // The keys act only while the pane holds them, so the cursor shows only then.
         ...(e.props.isFocused && t.cursor && !r.isNote && norm(r.path) === norm(t.cursor) ? { isCursor: true as const } : {}),
@@ -1746,7 +1748,7 @@ export const register: Register = (on, options) => {
     if (await isMac($)) void sweep($).catch(() => undefined)
     await $.command.register({ name: 'preview', description: 'Open a file (md, pdf, picture, video, audio) in the preview pane: /preview <path>' }).catch(() => undefined)
     await $.command.register({ name: 'tree', description: 'Show the files of this folder beside the preview' }).catch(() => undefined)
-    // Watch the active tab: a save redraws the preview. Glows and folders opened to show a touch end on time.
+    // Watch the active tab: a save redraws the preview. Glows end on time.
     $.clock.every(1000, async () => {
       const t = await read($, fileTree)
       if (settle(t, Date.now()) !== t) await update($, fileTree, q => settle(q, Date.now()))
@@ -1801,12 +1803,11 @@ export const register: Register = (on, options) => {
     git = undefined
     index = undefined
     found = undefined
-    // Folders the person opened stay open; those opened only to show a touch don't. All shown are listed before the
-    // first drawing.
+    // Folders the person opened stay open, all shown listed before the first drawing.
     const t = await read($, fileTree)
-    const open = t.open.filter(d => inside(root, d) && !(norm(d) in t.auto))
+    const open = t.open.filter(d => inside(root, d))
     await listSome($, shownDirs({ ...t, root, open }))
-    await update($, fileTree, q => ({ ...q, root, open, auto: {}, glow: {}, top: 0, showFiles: true, query: '', cursor: '' }))
+    await update($, fileTree, q => ({ ...q, root, open, glow: {}, top: 0, showFiles: true, query: '', cursor: '' }))
     await startFollowing($).catch(() => undefined)
     void ask($, { kind: 'git' }).catch(() => undefined)
     await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
