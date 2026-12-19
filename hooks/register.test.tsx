@@ -493,6 +493,10 @@ test('under Remote Control each change of where a message came from gets one lin
   tools = ['Read', 'SendUserFile']
   // Remote Control on again: Claude Code's own reminder says SendUserFile, so the first terminal message hears otherwise.
   expect(await send('composer')).toEqual([FROM_TERMINAL])
+  // /clear starts a conversation that never heard the last line.
+  expect(await send('bridge')).toEqual([FROM_APP])
+  await $.session.end({ reason: 'clear' } as never).catch(() => undefined)
+  expect(await send('bridge')).toEqual([FROM_APP])
 })
 
 test('a picture is written only into a temp folder that was made again if it went missing', async ($, on) => {
