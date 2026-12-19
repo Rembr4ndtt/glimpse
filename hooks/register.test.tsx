@@ -567,17 +567,21 @@ test('a link to a file beside the Markdown file is a whole path, and the web is 
 })
 
 test('jendela leaves picture thumbnails to Claude Code only where it draws them itself', () => {
-  const ghostty = { version: '2.1.352', setting: '', isGhosttyOrKitty: true }
+  const ghostty = { version: '2.1.352', setting: '', isGhosttyOrKitty: true, isFlagOn: true }
   expect(drawsThumbnails(ghostty, true, '2.1.346')).toBe(true)
   expect(drawsThumbnails({ ...ghostty, version: '2.1.346' }, true, '2.1.346')).toBe(true)
   expect(drawsThumbnails({ ...ghostty, version: '2.2.0' }, true, '2.1.347')).toBe(true)
   expect(drawsThumbnails({ ...ghostty, setting: '1' }, true, '2.1.346')).toBe(true)
+  // Switched on, Claude Code draws them whatever its flag says.
+  expect(drawsThumbnails({ ...ghostty, setting: '1', isFlagOn: false }, true, '2.1.346')).toBe(true)
   // Older, off the fullscreen layout, switched off, another terminal, or not known yet: jendela draws its own.
   expect(drawsThumbnails({ ...ghostty, version: '2.1.346' }, true, '2.1.347')).toBe(false)
   expect(drawsThumbnails(ghostty, false, '2.1.346')).toBe(false)
   expect(drawsThumbnails({ ...ghostty, setting: '0' }, true, '2.1.346')).toBe(false)
   expect(drawsThumbnails({ ...ghostty, isGhosttyOrKitty: false }, true, '2.1.346')).toBe(false)
   expect(drawsThumbnails({ ...ghostty, version: '' }, true, '2.1.346')).toBe(false)
+  // Its flag off or not found, as signed out: Claude Code draws none by default (measured, 2.1.352).
+  expect(drawsThumbnails({ ...ghostty, isFlagOn: false }, true, '2.1.346')).toBe(false)
 })
 
 test('Claude Code draws its thumbnails in Ghostty and kitty, inside tmux too, where tmux says which terminal is attached', () => {

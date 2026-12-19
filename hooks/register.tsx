@@ -265,13 +265,15 @@ type Picture = Shape & { png: string; file?: string }
 let isDirect = false
 async function learnTerminal($: EngineInterface) {
   if (!(await hasDrawing($))) return
-  const [tmux, pane, ssh, program, term, setting] = await Promise.all(['TMUX', 'TMUX_PANE', 'SSH_CONNECTION', 'TERM_PROGRAM', 'TERM', 'CLAUDE_CODE_IMAGE_THUMBNAILS'].map(async name => (await $.process.run(['printenv', name])).stdout.trim()))
+  const [tmux, pane, ssh, program, term, setting, config, home] = await Promise.all(['TMUX', 'TMUX_PANE', 'SSH_CONNECTION', 'TERM_PROGRAM', 'TERM', 'CLAUDE_CODE_IMAGE_THUMBNAILS', 'CLAUDE_CONFIG_DIR', 'HOME'].map(async name => (await $.process.run(['printenv', name])).stdout.trim()))
   const at = { isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' }
   isDirect = opensFiles(at)
   const client = at.isTmux ? await output($, ['tmux', 'display-message', '-p', '#{client_termname}']).catch(() => '') : ''
+  // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, jendela draws.
+  const flag = await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
   // Last: where it fails, as in the test kit, which has no version(), the rest is learned.
   const { version, base } = await $.session.version()
-  own = { version: base ?? version, setting: setting ?? '', isGhosttyOrKitty: drawsOwnThumbnails({ ...at, client }) }
+  own = { version: base ?? version, setting: setting ?? '', isGhosttyOrKitty: drawsOwnThumbnails({ ...at, client }), isFlagOn: /true/.test(flag) }
 }
 // Inside tmux the terminal attached is tmux's to say.
 export const drawsOwnThumbnails = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string; client: string }) =>
@@ -279,13 +281,17 @@ export const drawsOwnThumbnails = (t: { isTmux: boolean; isRemote: boolean; prog
 // Claude Code draws thumbnails of pictures itself in fullscreen, in Ghostty and kitty, unless CLAUDE_CODE_IMAGE_THUMBNAILS is
 // 0: of pasted ones since 2.1.346, of ones Claude reads since 2.1.347 (measured on 2.1.352). There jendela draws neither.
 // Over ssh TERM_PROGRAM stays behind but TERM comes along, and Claude Code draws its thumbnails there too (measured).
-type Own = { version: string; setting: string; isGhosttyOrKitty: boolean }
-let own: Own = { version: '', setting: '', isGhosttyOrKitty: false }
+// Unless CLAUDE_CODE_IMAGE_THUMBNAILS is 1, they also wait on a feature flag Claude Code gets only with a sign-in and keeps
+// in .claude.json: signed out none were drawn, and with that one flag copied in they were (2.1.352). Not found: jendela draws.
+const THUMBNAIL_FLAG = 'tengu_curried_ember'
+type Own = { version: string; setting: string; isGhosttyOrKitty: boolean; isFlagOn: boolean }
+let own: Own = { version: '', setting: '', isGhosttyOrKitty: false, isFlagOn: false }
 const PASTED_SINCE = '2.1.346'
 const READ_SINCE = '2.1.347'
 const release = (v: string) => v.split('.').reduce((n, part) => n * 10_000 + (parseInt(part, 10) || 0), 0)
 export const drawsThumbnails = (cc: Own, isFullscreen: boolean, since: string) =>
-  isFullscreen && cc.isGhosttyOrKitty && cc.setting !== '0' && release(cc.version) >= release(since)
+  isFullscreen && cc.isGhosttyOrKitty && release(cc.version) >= release(since) &&
+  (cc.setting === '1' || (cc.setting !== '0' && cc.isFlagOn))
 export const opensFiles = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string }) =>
   !t.isTmux && !t.isRemote && (t.program === 'ghostty' || /ghostty|kitty/.test(t.term))
 const sourceOf = (p: Picture) => (p.file ? { file: p.file, format: 'png' as const } : p.png ? { png: p.png } : { rgba: 'AAAAAA==', width: 1, height: 1 })
