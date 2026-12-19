@@ -1,5 +1,5 @@
-import { expect, test, type TestBody } from 'claude-code/testing'
-import { ancestorsOf, changedIn, CLOSE_MS, dirname, forgetListings, GLOW_MS, inside, join, listDir, listings, matches, norm, parseStatus, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
+import { expect, mock, test, type TestBody } from 'claude-code/testing'
+import { ancestorsOf, changedIn, CLOSE_MS, dirname, forgetListings, GLOW_MS, inside, join, keyed, listDir, listings, matches, norm, parseStatus, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
 import { cut, type TreeRow } from './tree-rows'
 import type { EngineInterface } from 'claude-code'
 import type { FileTree } from '../types'
@@ -8,7 +8,7 @@ import type { FileTree } from '../types'
 declare const setTimeout: (done: () => void, ms: number) => void
 type Kit = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
-const empty: FileTree = { root: '/p', open: [], auto: {}, glow: {}, top: 0, showFiles: true, tab: '', query: '' }
+const empty: FileTree = { root: '/p', open: [], auto: {}, glow: {}, top: 0, showFiles: true, tab: '', query: '', cursor: '' }
 const dir = (name: string): Entry => ({ name, kind: 'dir', mtimeMs: 0, isLink: false })
 const file = (name: string, mtimeMs = 1): Entry => ({ name, kind: 'file', mtimeMs, isLink: false })
 
@@ -47,12 +47,15 @@ function watchState(on: On) {
 }
 
 // /tree opened on a disk, in a folder that is no repository unless `git` answers.
-async function openTree($: Kit, on: On, files: Record<string, number>, git?: (argv: readonly string[]) => string) {
+async function openTree($: Kit, on: On, files: Record<string, number>, git?: (argv: readonly string[]) => string, text: (path: string) => string = () => '# A') {
   const d = disk(on, files)
   const state = watchState(on)
+  // A clock the test moves by hand, for the once-a-second look; registered before the first call on $.
+  const clock = mock.clock(on)
+  on('command.register', () => ({ value: undefined }) as never)
   on('session.cwd', () => ({ value: '/p' }) as never)
   on('ui.open', () => ({ value: { isPlaced: true } }) as never)
-  on('fs.read', () => ({ value: '# A' }))
+  on('fs.read', (_, e) => ({ value: text((e as { path: string }).path) }))
   const ran: string[][] = []
   on('process.run', (_, e) => {
     ran.push([...e.argv])
@@ -60,7 +63,7 @@ async function openTree($: Kit, on: On, files: Record<string, number>, git?: (ar
     return { value: { exitCode: stdout === undefined ? 128 : 0, stdout: stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   await $.command.run({ command: 'tree', args: '' } as never)
-  return { ...d, state, ran }
+  return { ...d, state, ran, clock }
 }
 
 const mountPane = ($: Kit, bodyColumns = 80) => $.ui.mount({
@@ -250,24 +253,65 @@ test('git letters and ignored rows are drawn; .git is not', async ($, on) => {
   await ui.unmount()
 })
 
+// The transcript as the plugin reads it on: the rows after a uuid, or the newest `last`. A row seen before /tree is past.
+type Said = { role: 'user' | 'assistant'; text: string; toolUses: unknown[]; toolResults?: unknown[]; uuid: string }
+function transcript(on: On) {
+  const rows: Said[] = [{ role: 'assistant', text: '', toolUses: [{ tool_use_id: 't0', tool: 'Read', input: { file_path: '/p/a.md' }, text: 'old' }], uuid: 'u0' }]
+  on('session.messages', (_, e) => {
+    const { after, last } = (e ?? {}) as { after?: string; last?: number }
+    if (after !== undefined) return { value: rows.slice(rows.findIndex(r => r.uuid === after) + 1) } as never
+    return { value: last ? rows.slice(-last) : rows } as never
+  })
+  const said = (row: Omit<Said, 'uuid' | 'text'>) => rows.push({ text: '', ...row, uuid: `u${rows.length}` })
+  return { rows, said }
+}
+// A session started, so its once-a-second look runs as the test moves the clock.
+async function startSession($: Kit, d: { clock: ReturnType<typeof mock.clock> }) {
+  await $.session.start({ source: 'resume', cwd: '/p' } as never).catch(() => undefined)
+  return d.clock
+}
+const tones = (t: FileTree) => Object.fromEntries(Object.entries(t.glow).map(([p, g]) => [p, g.tone]))
+
+test('a file Claude reads glows purple and one it changes orange, read off the transcript within a second', async ($, on) => {
+  const { said } = transcript(on)
+  const d = await openTree($, on, { '/p/a.md': 1, '/p/src/x.ts': 1 })
+  const clock = await startSession($, d)
+  await clock.advance(1000)
+  // What Claude did before /tree is not lit.
+  expect(tones(d.state.tree())).toEqual({})
+  said({ role: 'assistant', toolUses: [{ tool_use_id: 't1', tool: 'Read', input: { file_path: '/p/a.md' } }] })
+  await clock.advance(1000)
+  // A call still running has not read the file yet.
+  expect(tones(d.state.tree())).toEqual({})
+  said({ role: 'user', toolUses: [], toolResults: [{ tool_use_id: 't1', text: '# A' }] })
+  said({ role: 'assistant', toolUses: [{ tool_use_id: 't2', tool: 'Edit', input: { file_path: '/p/src/x.ts' }, text: 'done' }] })
+  // A refused or failed call changed nothing.
+  said({ role: 'assistant', toolUses: [{ tool_use_id: 't3', tool: 'Write', input: { file_path: '/p/b.md' }, text: 'denied', isError: true }] })
+  await clock.advance(1000)
+  expect(tones(d.state.tree())).toEqual({ '/p/a.md': 'read', '/p/src/x.ts': 'write' })
+})
+
 test('a file a shell command made glows orange; one it left alone does not', async ($, on) => {
-  on('tool.call', () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
+  const { said } = transcript(on)
   const d = await openTree($, on, { '/p/old.ts': 1 })
+  const clock = await startSession($, d)
+  said({ role: 'assistant', toolUses: [{ tool_use_id: 't1', tool: 'Bash', input: { command: 'touch made.ts' } }] })
+  await clock.advance(1000)
   d.files['/p/made.ts'] = Date.now()
-  await $.tool.call({ tool: 'Bash', command: 'touch made.ts' } as never)
-  // The comparison runs after the call has its answer.
-  for (let i = 0; i < 100 && !Object.keys(d.state.tree().glow).length; i++) await new Promise<void>(done => setTimeout(done, 10))
+  said({ role: 'user', toolUses: [], toolResults: [{ tool_use_id: 't1', text: '' }] })
+  await clock.advance(1000)
   expect(Object.keys(d.state.tree().glow)).toEqual(['/p/made.ts'])
 })
 
 test('a glowing row out of view brings the tree to it', async ($, on) => {
-  on('tool.call', () => ({ result: { type: 'text', file: { filePath: '', content: '', numLines: 0, startLine: 1, totalLines: 0 } } }) as never)
+  const { said } = transcript(on)
   const files = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`/p/f${String(i).padStart(2, '0')}.md`, 1]))
   const d = await openTree($, on, files)
   const ui = await mountPane($)
+  const clock = await startSession($, d)
   expect(d.state.tree().top).toBe(0)
-  await $.tool.call({ tool: 'Read', file_path: '/p/f55.md' } as never)
-  for (let i = 0; i < 100 && !Object.keys(d.state.tree().glow).length; i++) await new Promise<void>(done => setTimeout(done, 10))
+  said({ role: 'assistant', toolUses: [{ tool_use_id: 't1', tool: 'Read', input: { file_path: '/p/f55.md' }, text: '# A' }] })
+  await clock.advance(1000)
   // 29 rows show under the search field: the row lands a third of the way down.
   expect(d.state.tree().top).toBe(55 - 9)
   await ui.unmount()
@@ -291,5 +335,78 @@ test('a narrow pane shows the tree alone until a file is opened, and t brings it
   expect((await ui.find({ type: 'Text', text: /^A$/ }))?.text).toBe('A')
   await ui.press({ key: 'files' })
   expect((await ui.find({ type: 'Client' }))?.props?.width).toBe(50)
+  await ui.unmount()
+})
+
+test('keys move through the tree, open and close folders, and open files', () => {
+  const listed: Listings = new Map([['/p', [dir('src'), file('a.md'), file('b.md')]], ['/p/src', [file('x.ts')]]])
+  let t = empty
+  const go = (k: string, view = 30) => {
+    const done = keyed(t, rowsOf(t.root, listed, t.open), k, view)
+    if (done) t = done.tree
+    return done
+  }
+  // Nothing under the cursor yet: the first move lands on the first row; enter has nothing to act on.
+  expect(go('return')).toBeUndefined()
+  go('j')
+  expect(t.cursor).toBe('/p/src')
+  go('down')
+  go('j')
+  expect(t.cursor).toBe('/p/b.md')
+  // Past the last row it stays.
+  go('j')
+  expect(t.cursor).toBe('/p/b.md')
+  go('up')
+  go('k')
+  go('k')
+  expect(t.cursor).toBe('/p/src')
+  // l opens the folder under the cursor; it is listed first.
+  expect(go('l')).toEqual({ tree: t, list: '/p/src' })
+  expect(t.open).toEqual(['/p/src'])
+  go('j')
+  // Enter on a file shows it in the preview.
+  expect(go('return')?.open).toBe('/p/src/x.ts')
+  expect(go('l')?.open).toBe('/p/src/x.ts')
+  // h goes up to the folder, then closes it.
+  go('h')
+  expect(t.cursor).toBe('/p/src')
+  go('left')
+  expect(t.open).toEqual([])
+  // Enter on a folder opens and closes it.
+  go('return')
+  expect(t.open).toEqual(['/p/src'])
+  go('return')
+  expect(t.open).toEqual([])
+  // A move keeps the cursor in view, scrolling as little as it can.
+  t = { ...t, cursor: '' }
+  go('j', 2)
+  go('j', 2)
+  go('j', 2)
+  expect(t.top).toBe(1)
+  go('k', 2)
+  go('k', 2)
+  expect(t.top).toBe(0)
+  // Not the tree's: another key, or a modifier with it.
+  expect(go('x')).toBeUndefined()
+})
+
+test('a click puts the cursor on its row, drawn only while the pane has the keys', async ($, on) => {
+  await openTree($, on, { '/p/a.md': 1, '/p/b.md': 1 })
+  const ui = await mountPane($, 200)
+  await click(ui, 1)
+  expect((await treeProps(ui)).rows.map(r => !!r.isCursor)).toEqual([false, true])
+  await ui.redraw({ title: 'Preview', isFocused: false, bodyColumns: 200, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} } as never)
+  expect((await treeProps(ui)).rows.some(r => r.isCursor)).toBe(false)
+  await ui.unmount()
+})
+
+test('a code file opened from the tree is shown as highlighted source with line numbers; a binary file is not', async ($, on) => {
+  await openTree($, on, { '/p/a.ts': 1, '/p/b.bin': 1 }, undefined, path => (path.endsWith('.ts') ? 'const a = 1\r\n\tb\x07\n' : 'PK\0\x03'))
+  const ui = await mountPane($, 200)
+  await click(ui, 0)
+  expect((await ui.find({ type: 'Code' }))?.props).toMatchObject({ source: 'const a = 1\n\tb?', path: '/p/a.ts', startLine: 1 })
+  await click(ui, 1)
+  expect(await ui.find({ type: 'Code' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /b\.bin has no preview here/ })).toBeDefined()
   await ui.unmount()
 })
