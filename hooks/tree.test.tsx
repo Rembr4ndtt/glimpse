@@ -1,0 +1,295 @@
+import { expect, test, type TestBody } from 'claude-code/testing'
+import { ancestorsOf, changedIn, CLOSE_MS, dirname, forgetListings, GLOW_MS, inside, join, listDir, listings, matches, norm, parseStatus, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
+import { cut, type TreeRow } from './tree-rows'
+import type { EngineInterface } from 'claude-code'
+import type { FileTree } from '../types'
+
+// The test's environment has timers; the plugin's types do not name them.
+declare const setTimeout: (done: () => void, ms: number) => void
+type Kit = Parameters<TestBody>[0]
+type On = Parameters<TestBody>[1]
+const empty: FileTree = { root: '/p', open: [], auto: {}, glow: {}, top: 0, showFiles: true, tab: '', query: '' }
+const dir = (name: string): Entry => ({ name, kind: 'dir', mtimeMs: 0, isLink: false })
+const file = (name: string, mtimeMs = 1): Entry => ({ name, kind: 'file', mtimeMs, isLink: false })
+
+// A disk made of file paths and their times; a folder is a path with files under it, its own time in `times`. The same
+// disk answers the plugin's calls and, as `$`, a direct call of tree.ts.
+function disk(on: On, files: Record<string, number>, times: Record<string, number> = {}) {
+  const lists: string[] = []
+  const isDir = (p: string) => Object.keys(files).some(f => f.startsWith(`${p}/`))
+  const list = (at: string) => {
+    lists.push(at)
+    if (!isDir(at)) throw new Error(`list ${at} failed: ENOENT`)
+    const names = [...new Set(Object.keys(files).filter(f => f.startsWith(`${at}/`)).map(f => f.slice(at.length + 1).split('/')[0]!))]
+    return names.map(name => (isDir(`${at}/${name}`) ? { name, kind: 'dir', size: 0, mtimeMs: 0, isLink: false } : { name, kind: 'file', size: 1, mtimeMs: files[`${at}/${name}`]!, isLink: false }))
+  }
+  const stat = (at: string) => {
+    if (isDir(at)) return { kind: 'dir', size: 0, mtimeMs: times[at] ?? 1, isLink: false, version: '' }
+    if (at in files) return { kind: 'file', size: 1, mtimeMs: files[at]!, isLink: false, version: '' }
+    throw new Error(`stat ${at} failed: ENOENT`)
+  }
+  on('fs.list', (_, e) => ({ value: list((e as { path: string }).path) }) as never)
+  on('fs.stat', (_, e) => ({ value: stat((e as { path: string }).path) }) as never)
+  on('fs.exists', (_, e) => ({ value: isDir((e as { path: string }).path) || (e as { path: string }).path in files }) as never)
+  const fs = { list: async (at: string) => list(at), stat: async (at: string) => stat(at) }
+  return { lists, files, times, $: { fs } as unknown as EngineInterface }
+}
+
+// What the plugin last wrote to a state key, passed on to the kit's own state.
+function watchState(on: On) {
+  const last = new Map<string, unknown>()
+  on('state.set', (_, e, next) => {
+    const { key, value } = e as { key: string; value: unknown }
+    last.set(key, (value as { value?: unknown } | undefined)?.value ?? value)
+    return next(e)
+  })
+  return { tree: () => last.get('tree') as FileTree, preview: () => last.get('preview') as { tabs: string[]; active: number } }
+}
+
+// /tree opened on a disk, in a folder that is no repository unless `git` answers.
+async function openTree($: Kit, on: On, files: Record<string, number>, git?: (argv: readonly string[]) => string) {
+  const d = disk(on, files)
+  const state = watchState(on)
+  on('session.cwd', () => ({ value: '/p' }) as never)
+  on('ui.open', () => ({ value: { isPlaced: true } }) as never)
+  on('fs.read', () => ({ value: '# A' }))
+  const ran: string[][] = []
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const stdout = git?.(e.argv)
+    return { value: { exitCode: stdout === undefined ? 128 : 0, stdout: stdout ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.command.run({ command: 'tree', args: '' } as never)
+  return { ...d, state, ran }
+}
+
+const mountPane = ($: Kit, bodyColumns = 80) => $.ui.mount({
+  plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+  props: { title: 'Preview', isFocused: true, bodyColumns, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+})
+type Ui = Awaited<ReturnType<typeof mountPane>>
+const treeProps = async (ui: Ui) => (await ui.find({ type: 'Client' }))?.props?.props as { rows: TreeRow[]; gen: number }
+const click = (ui: Ui, y: number) => ui.press({ key: `row-${y}` })
+
+test('the tree shows folders first, names as people sort them, what open folders hold, and a folder it cannot open', () => {
+  const listed: Listings = new Map([
+    ['/p', [dir('docs'), dir('locked'), dir('src'), file('a2.md'), file('a10.md'), file('b.md')]],
+    ['/p/src', [file('x.ts')]],
+    ['/p/locked', null],
+  ])
+  const rows = rowsOf('/p', listed, ['/p/src', '/p/locked'])
+  expect(rows.map(r => `${r.depth}${r.isNote ? '!' : ''}${r.name}`)).toEqual(['0docs', '0locked', '1!cannot open', '0src', '1x.ts', '0a2.md', '0a10.md', '0b.md'])
+  expect(rows[3]).toEqual({ path: '/p/src', name: 'src', depth: 0, isDir: true, isOpen: true })
+  // A folder inside a closed one is not shown, even when it was left open.
+  expect(shownDirs({ ...empty, open: ['/p/a/b', '/p/c'] })).toEqual(['/p', '/p/c'])
+  // A name that holds a line break or an escape is drawn on its own line, not across others.
+  expect(printable('a\nb\x1b[2Jc')).toBe('a?b?[2Jc')
+  // A long name is cut to its row by cells, a wide character taking two.
+  expect(cut('made-by-bash.txt', 8)).toEqual({ text: 'made-by-', cells: 8 })
+  expect(cut('a 漢字.txt', 4)).toEqual({ text: 'a 漢', cells: 4 })
+  expect(cut('a 漢字.txt', 3)).toEqual({ text: 'a ', cells: 2 })
+})
+
+test('a touch glows, opens the folders around it, and both end on time', () => {
+  const t = touch({ ...empty, open: ['/p/src'] }, ['/p/src/lib/sum.ts'], 'write', 1000)
+  expect(t.glow).toEqual({ '/p/src/lib/sum.ts': { tone: 'write', until: 1000 + GLOW_MS } })
+  // The person's open folder stays theirs; only the one opened for the touch closes by itself.
+  expect(t.open).toEqual(['/p/src', '/p/src/lib'])
+  expect(t.auto).toEqual({ '/p/src/lib': 1000 + CLOSE_MS })
+  expect(settle(t, 1000 + GLOW_MS - 1)).toBe(t)
+  const lit = settle(t, 1000 + GLOW_MS)
+  expect(lit.glow).toEqual({})
+  expect(lit.open).toEqual(['/p/src', '/p/src/lib'])
+  expect(settle(lit, 1000 + CLOSE_MS).open).toEqual(['/p/src'])
+  // Outside the tree, or with no tree shown, nothing changes.
+  expect(touch(t, ['/elsewhere/a.ts', '/p'], 'read', 2000)).toBe(t)
+  expect(touch({ ...empty, root: '' }, ['/p/a.ts'], 'read', 2000).glow).toEqual({})
+})
+
+test('a later touch keeps its folder open longer, and a click makes a folder the person\'s', () => {
+  const first = touch(empty, ['/p/notes/1.txt'], 'read', 0)
+  const again = touch(first, ['/p/notes/2.txt'], 'read', 4000)
+  expect(again.auto).toEqual({ '/p/notes': 4000 + CLOSE_MS })
+  expect(settle(again, CLOSE_MS).open).toEqual(['/p/notes'])
+  // Clicking a file inside it keeps the folder open; clicking a folder opens or closes it.
+  const kept = press(again, '/p/notes/2.txt', false)
+  expect(kept.auto).toEqual({})
+  expect(settle(kept, 99_999).open).toEqual(['/p/notes'])
+  expect(press(kept, '/p/notes', true).open).toEqual([])
+  expect(press(empty, '/p/src', true).open).toEqual(['/p/src'])
+})
+
+test('Windows paths match in either slash and any case, from the drive down', () => {
+  expect(inside('C:/Users/Me/proj', 'c:\\users\\me\\PROJ\\src\\a.ts')).toBe(true)
+  expect(inside('C:/Users/Me/proj', 'C:/Users/Me/project/a.ts')).toBe(false)
+  expect(inside('D:/proj', 'C:/proj/a.ts')).toBe(false)
+  expect(dirname('C:/a')).toBe('C:/')
+  expect(join('C:/', 'a')).toBe('C:/a')
+  expect(ancestorsOf('C:\\Users\\Me\\proj\\src\\lib\\a.ts', 'c:/users/me/proj')).toEqual(['c:/users/me/proj/src/lib', 'c:/users/me/proj/src'])
+  expect(ancestorsOf('C:/a.ts', 'C:/')).toEqual([])
+  // Claude names a file in its own case: the row the tree drew glows, and its folder opens.
+  const t = touch({ ...empty, root: 'C:/Users/Me/proj' }, ['c:/USERS/me/proj/Src/A.ts'], 'read', 0)
+  const rows = rowsOf('C:/Users/Me/proj', new Map([['c:/users/me/proj', [dir('Src')]], ['c:/users/me/proj/src', [file('A.ts')]]]), t.open)
+  expect(rows.map(r => [r.path, r.isOpen, norm(r.path) in t.glow])).toEqual([['C:/Users/Me/proj/Src', true, false], ['C:/Users/Me/proj/Src/A.ts', false, true]])
+  expect(parseStatus(' M src/A.ts\0', 'C:/Users/Me/proj', '')).toEqual(new Map([['c:/users/me/proj/src/a.ts', 'M'], ['c:/users/me/proj/src', '•']]))
+})
+
+test('git letters: a change, a new or ignored folder whole, a rename, and the folders holding a change', () => {
+  const out = [' M src/a.ts', 'A  src/new.ts', 'R  src/b.ts', 'src/old.ts', '?? notes/', '!! dist/', 'UU c.ts', ' D gone.ts', ''].join('\0')
+  const marks = parseStatus(out, '/p', '')
+  expect(statusOf(marks, '/p', '/p/src/a.ts')).toBe('M')
+  expect(statusOf(marks, '/p', '/p/src/new.ts')).toBe('A')
+  expect(statusOf(marks, '/p', '/p/src/b.ts')).toBe('R')
+  expect(statusOf(marks, '/p', '/p/src/old.ts')).toBe(undefined)
+  expect(statusOf(marks, '/p', '/p/notes/deep/x.md')).toBe('U')
+  expect(statusOf(marks, '/p', '/p/notes')).toBe('U')
+  expect(statusOf(marks, '/p', '/p/dist/app.js')).toBe('I')
+  expect(statusOf(marks, '/p', '/p/c.ts')).toBe('!')
+  expect(statusOf(marks, '/p', '/p/src')).toBe('•')
+  expect(statusOf(marks, '/p', '/p/clean.ts')).toBe(undefined)
+  // Opened in a folder below the repository's top, git names paths from the top.
+  expect(parseStatus(' M web/src/a.ts\0 M api/b.ts\0', '/r/web', 'web/')).toEqual(new Map([['/r/web/src/a.ts', 'M'], ['/r/web/src', '•']]))
+})
+
+test('a shell command\'s change is told by comparing listings: new names, and files whose time moved since it began', () => {
+  const before = [file('a.ts', 100), file('b.ts', 100), file('c.ts', 100)]
+  const after = [file('a.ts', 100), file('b.ts', 5000), file('c.ts', 900), file('d.ts', 100)]
+  expect(changedIn('/p', before, after, 1000)).toEqual(['/p/b.ts', '/p/d.ts'])
+  // A folder not listed before has nothing to compare.
+  expect(changedIn('/p', undefined, after, 1000)).toEqual([])
+})
+
+test('a glowing row out of view brings the tree to it, a third of the way down', () => {
+  expect(revealed(0, 10, 20)).toBe(0)
+  expect(revealed(0, 50, 30)).toBe(40)
+  expect(revealed(60, 5, 30)).toBe(0)
+  expect(revealed(0, -1, 30)).toBe(0)
+})
+
+test('the search finds files by name, names that start with the words first', () => {
+  const paths = ['/p/src/summary.md', '/p/lib/sum.ts', '/p/a/b/c/sum.ts', '/p/consume.ts', '/p/other.ts']
+  expect(matches(paths, 'SUM')).toEqual(['/p/lib/sum.ts', '/p/a/b/c/sum.ts', '/p/src/summary.md', '/p/consume.ts'])
+  expect(matches(paths, '  ')).toEqual([])
+})
+
+test('a folder is listed once and kept; it is listed again only when its own time moves, and a change in names alone draws', async (_, on) => {
+  forgetListings()
+  const d = disk(on, { '/p/a.ts': 1, '/p/src/x.ts': 1 }, { '/p': 10 })
+  expect(await listDir(d.$, '/p')).toBe(true)
+  expect(listings.get('/p')?.map(e => e.name)).toEqual(['src', 'a.ts'])
+  expect(await staleDirs(d.$, ['/p', '/p/src'])).toEqual(['/p/src'])
+  // A file saved again changes no name: kept, and nothing to draw.
+  d.files['/p/a.ts'] = 2
+  expect(await listDir(d.$, '/p')).toBe(false)
+  // A file made outside Claude moves the folder's time.
+  d.files['/p/b.ts'] = 1
+  d.times['/p'] = 11
+  expect(await staleDirs(d.$, ['/p'])).toEqual(['/p'])
+  expect(await listDir(d.$, '/p')).toBe(true)
+  // A folder deleted while open is looked at once, and again only when it is back.
+  delete d.files['/p/src/x.ts']
+  await listDir(d.$, '/p/src')
+  expect(listings.get('/p/src')).toBe(null)
+  expect(await staleDirs(d.$, ['/p/src'])).toEqual([])
+})
+
+test('a link to a folder opens like a folder', async () => {
+  forgetListings()
+  const fs = {
+    list: async (at: string) => (at === '/p' ? [{ name: 'up', kind: 'other', size: 0, mtimeMs: 0, isLink: true }, { name: 'f', kind: 'other', size: 0, mtimeMs: 0, isLink: true }] : []),
+    stat: async (at: string) => ({ kind: at === '/p/up' ? 'dir' : 'file', size: 0, mtimeMs: 1, isLink: true, version: '' }),
+  }
+  await listDir({ fs } as unknown as EngineInterface, '/p')
+  expect(rowsOf('/p', listings, ['/p/up']).map(r => [r.name, r.isDir])).toEqual([['up', true], ['f', false]])
+})
+
+test('/tree lists before its first drawing, and a drawing lists nothing', async ($, on) => {
+  const d = await openTree($, on, { '/p/a.md': 1, '/p/src/x.ts': 1 })
+  expect(d.state.tree().root).toBe('/p')
+  const listed = d.lists.length
+  const ui = await mountPane($)
+  await click(ui, 0)
+  const after = d.lists.length
+  expect(after).toBeGreaterThan(listed)
+  const rows = (await treeProps(ui)).rows.map(r => r.text)
+  expect(rows).toEqual(['▾ src', '    x.ts', '  a.md'])
+  // Drawn again with the folder open: nothing listed.
+  expect(d.lists.length).toBe(after)
+  // Outside a repository no letters.
+  expect((await treeProps(ui)).rows.some(r => r.mark)).toBe(false)
+  await ui.unmount()
+})
+
+test('a click in the tree reuses one tab, and leaves a tab the person has alone', async ($, on) => {
+  const d = await openTree($, on, { '/p/a.md': 1, '/p/b.md': 1, '/p/c.md': 1, '/p/kept.md': 1 })
+  await $.command.run({ command: 'preview', args: '/p/kept.md' } as never)
+  const ui = await mountPane($, 200)
+  await click(ui, 0)
+  expect(d.state.preview()).toEqual({ tabs: ['/p/kept.md', '/p/a.md'], active: 1, showPath: false })
+  await click(ui, 1)
+  expect(d.state.preview().tabs).toEqual(['/p/kept.md', '/p/b.md'])
+  await click(ui, 3)
+  expect(d.state.preview()).toEqual({ tabs: ['/p/kept.md', '/p/b.md'], active: 0, showPath: false })
+  // A press from a drawing the tree has since replaced does nothing.
+  await ui.post({ press: 2, gen: -1 })
+  expect(d.state.preview().tabs).toEqual(['/p/kept.md', '/p/b.md'])
+  await ui.unmount()
+})
+
+test('git letters and ignored rows are drawn; .git is not', async ($, on) => {
+  const d = await openTree($, on, { '/p/.git/HEAD': 1, '/p/a.ts': 1, '/p/dist/x.js': 1, '/p/new.md': 1 }, argv => (argv.includes('rev-parse') ? '\n' : ' M a.ts\0!! dist/\0?? new.md\0'))
+  const ui = await mountPane($)
+  expect((await treeProps(ui)).rows).toEqual([
+    { text: '▸ dist', isDim: true },
+    { text: '  a.ts', mark: 'M' },
+    { text: '  new.md', mark: 'U' },
+  ])
+  // Read on this computer, without taking git's lock.
+  expect(d.ran.length).toBeGreaterThan(0)
+  expect(d.ran.every(argv => argv[0] === 'git' && argv[1] === '--no-optional-locks')).toBe(true)
+  await ui.unmount()
+})
+
+test('a file a shell command made glows orange; one it left alone does not', async ($, on) => {
+  on('tool.call', () => ({ result: { stdout: '', stderr: '', interrupted: false } }) as never)
+  const d = await openTree($, on, { '/p/old.ts': 1 })
+  d.files['/p/made.ts'] = Date.now()
+  await $.tool.call({ tool: 'Bash', command: 'touch made.ts' } as never)
+  // The comparison runs after the call has its answer.
+  for (let i = 0; i < 100 && !Object.keys(d.state.tree().glow).length; i++) await new Promise<void>(done => setTimeout(done, 10))
+  expect(Object.keys(d.state.tree().glow)).toEqual(['/p/made.ts'])
+})
+
+test('a glowing row out of view brings the tree to it', async ($, on) => {
+  on('tool.call', () => ({ result: { type: 'text', file: { filePath: '', content: '', numLines: 0, startLine: 1, totalLines: 0 } } }) as never)
+  const files = Object.fromEntries(Array.from({ length: 60 }, (_, i) => [`/p/f${String(i).padStart(2, '0')}.md`, 1]))
+  const d = await openTree($, on, files)
+  const ui = await mountPane($)
+  expect(d.state.tree().top).toBe(0)
+  await $.tool.call({ tool: 'Read', file_path: '/p/f55.md' } as never)
+  for (let i = 0; i < 100 && !Object.keys(d.state.tree().glow).length; i++) await new Promise<void>(done => setTimeout(done, 10))
+  // 29 rows show under the search field: the row lands a third of the way down.
+  expect(d.state.tree().top).toBe(55 - 9)
+  await ui.unmount()
+})
+
+test('the search takes what is typed in its field and shows the files by name, with their folder', async ($, on) => {
+  const d = await openTree($, on, { '/p/src/sum.ts': 1, '/p/lib/summary.md': 1, '/p/x.ts': 1 })
+  const ui = await mountPane($)
+  await ui.input({ key: 'search', text: 'sum', kind: 'change' })
+  expect(d.state.tree().query).toBe('sum')
+  expect((await treeProps(ui)).rows).toEqual([{ text: '  sum.ts', note: 'src' }, { text: '  summary.md', note: 'lib' }])
+  await ui.unmount()
+})
+
+test('a narrow pane shows the tree alone until a file is opened, and t brings it back', async ($, on) => {
+  await openTree($, on, { '/p/a.md': 1 })
+  const ui = await mountPane($, 50)
+  expect((await ui.find({ type: 'Client' }))?.props?.width).toBe(50)
+  await $.command.run({ command: 'preview', args: '/p/a.md' } as never)
+  expect(await ui.find({ type: 'Client' })).toBeUndefined()
+  expect((await ui.find({ type: 'Text', text: /^A$/ }))?.text).toBe('A')
+  await ui.press({ key: 'files' })
+  expect((await ui.find({ type: 'Client' }))?.props?.width).toBe(50)
+  await ui.unmount()
+})

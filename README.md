@@ -228,6 +228,8 @@ Ideas and direction by [Rembr4ndtt](https://github.com/Rembr4ndtt). Code by [Cla
 
 Mermaid diagrams are drawn by the text renderer of [beautiful-mermaid](https://github.com/lukilabs/beautiful-mermaid) (MIT, Craft Docs), kept in `hooks/vendor/mermaid-ascii.js`.
 
+The file tree is adapted from [FileTree](https://github.com/data-goblin/claude-code-filetree) by Kurt Buhler, under its [MIT license](third-party/filetree/LICENSE).
+
 ## License
 
 [MIT](LICENSE)

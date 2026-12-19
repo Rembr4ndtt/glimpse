@@ -2,9 +2,11 @@ import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
 import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
+import { ancestorsOf, basename, changedIn, dirname, forgetListings, gitStatus, indexOf, INDEX_MAX, inside, listDir, listings, matches, norm, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row } from './tree'
+import type { TreeProps, TreeRow } from './tree-rows'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
-import type { Pasted, Preview } from '../types'
+import type { FileTree, Pasted, Preview, Tone } from '../types'
 
 // Two palettes, picked in /config (userConfig `palette`). `theme` uses the colors Claude Code's own replies use,
 // read off its rendering: inline code in the `permission` key, bold as plain bold, links bright blue; theme keys
@@ -33,6 +35,12 @@ const seen = atom({ plugin: 'glimpse', key: 'seen' } as const, 0)
 const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
 // The pictures in the prompt draft, by their [Image #n] token, shown above the prompt as Codex does.
 const pasted = atom({ plugin: 'glimpse', key: 'pasted' } as const, [] as Pasted[])
+// The file tree /tree shows left of the preview, in the same pane.
+const fileTree = atom({ plugin: 'glimpse', key: 'tree' } as const, { root: '', open: [], auto: {}, glow: {}, top: 0, showFiles: true, tab: '', query: '' } as FileTree, { shape: 'tree-2' })
+// Counts changes to what the tree's listings and git's letters show, which live outside the state: a drawing reads it.
+const treeSeen = atom({ plugin: 'glimpse', key: 'treeSeen' } as const, 0)
+// The glow runs along a touched name; false makes it a still color.
+const IS_MOVING = true
 
 export type Span = { text: string; kind: 'plain' | 'bold' | 'code' }
 export type Block =
@@ -437,7 +445,12 @@ type Job =
   | { kind: 'show'; id: string; paths: string[]; budget: number }
   | { kind: 'warm' }
   | { kind: 'swap'; id: string; pictures: (Picture | undefined)[] }
-type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void }
+  | { kind: 'touch'; path: string; tone: Tone }
+  | { kind: 'list'; dirs: string[] }
+  | { kind: 'shell'; since: number }
+  | { kind: 'search'; query: string }
+  | { kind: 'git' }
+type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void; touch: void; list: void; shell: void; search: void; git: void }
 const jobs: { job: Job; done: (value: never) => void; fail: (why: unknown) => void }[] = []
 let wake: (() => void) | undefined
 function ask<K extends Job['kind']>($: EngineInterface, job: Job & { kind: K }): Promise<Results[K]> {
@@ -454,6 +467,11 @@ function work($: EngineInterface, job: Job): Promise<unknown> {
   if (job.kind === 'warm') return warm($)
   if (job.kind === 'swap') return swapIn($, job.id, job.pictures)
   if (job.kind === 'settle') return settlePane($)
+  if (job.kind === 'touch') return touched($, job.path, job.tone)
+  if (job.kind === 'list') return listSome($, job.dirs)
+  if (job.kind === 'shell') return shellDone($, job.since)
+  if (job.kind === 'search') return searchFor($, job.query)
+  if (job.kind === 'git') return gitDone($)
   return showPictures($, job.id, job.paths, job.budget)
 }
 async function serve($: EngineInterface) {
@@ -767,14 +785,142 @@ async function toggleAudio($: EngineInterface, path: string) {
 // those of a plain Ubuntu have neither, but ❐.
 const copyIcon = async ($: EngineInterface) => ({ macos: '\u{F018F}', linux: '❐' } as Record<string, string>)[await platform($)] ?? '⧉'
 
-// Opens a file in the preview pane: a new tab, or the one that holds it already.
-async function openPreview($: EngineInterface, path: string) {
+// The file tree's own work. Its listings are kept in tree.ts; git's letters, the search and the rows last drawn here.
+let git: { root: string; out: string; marks: Map<string, string> } | undefined
+let gitAt = 0
+let isGitStale = false
+let index: { root: string; made: Promise<{ paths: string[]; isCut: boolean }> } | undefined
+let found: { query: string; paths: string[]; isCut: boolean } | undefined
+// The rows the tree drew last, under the number of that drawing: a press names a row of it.
+let drawn: { gen: number; rows: Row[] } = { gen: 0, rows: [] }
+// The rows the tree shows, and when the person last scrolled it: a glow scrolls the tree only after a quiet while.
+let treeView = 0
+let scrolledAt = 0
+const QUIET_MS = 4000
+// Git's letters are read again this often while the tree is shown, for files saved outside Claude.
+const GIT_MS = 5000
+// Whether the search field took the ring last, and when Esc last left it. It holds the keys only while the pane does:
+// a click elsewhere takes them without a word to the field.
+let isSearching = false
+let leftSearchAt = 0
+const inSearch = async ($: EngineInterface) => isSearching && !!(await $.ui.panes()).find(p => p.id === PANE)?.isFocused
+const redraw = ($: EngineInterface) => update($, treeSeen, n => n + 1)
+const isTreeChange = (root: string, path: string) => !!root && inside(root, path) && norm(path) !== norm(root)
+
+async function listSome($: EngineInterface, dirs: string[]) {
+  let isChanged = false
+  for (const dir of dirs) isChanged = (await listDir($, dir)) || isChanged
+  if (isChanged) await redraw($)
+  return isChanged
+}
+
+async function readGit($: EngineInterface, root: string) {
+  isGitStale = false
+  gitAt = Date.now()
+  const now = await gitStatus($, root).catch(() => undefined)
+  const was = git?.root === root ? git.out : undefined
+  git = now && { root, ...now }
+  return now?.out !== was
+}
+async function gitDone($: EngineInterface) {
+  const { root } = await read($, fileTree)
+  if (root && (await readGit($, root))) await redraw($)
+}
+
+// Rows glow, their closed folders open, and the newest is scrolled into view unless the person just scrolled the tree.
+async function glowAt($: EngineInterface, paths: string[], tone: Tone) {
+  const t = await read($, fileTree)
+  const within = paths.filter(p => isTreeChange(t.root, p))
+  if (!within.length) return
+  await listSome($, within.flatMap(p => ancestorsOf(p, t.root)).filter(d => !listings.has(d)))
+  const now = Date.now()
+  await update($, fileTree, q => {
+    const lit = touch(q, within, tone, now)
+    if (lit.query || now - scrolledAt < QUIET_MS) return lit
+    const rows = rowsOf(lit.root, listings, lit.open)
+    const last = norm(within[within.length - 1]!)
+    return { ...lit, top: revealed(Math.min(lit.top, Math.max(0, rows.length - treeView)), rows.findIndex(r => norm(r.path) === last), treeView) }
+  })
+}
+
+// A file Claude read (purple) or changed (orange). A change lists its folder again, so a new file shows.
+async function touched($: EngineInterface, path: string, tone: Tone) {
+  const t = await read($, fileTree)
+  if (!isTreeChange(t.root, path)) return
+  if (tone === 'write') {
+    isGitStale = true
+    index = undefined
+    if (listings.has(norm(dirname(path)))) await listSome($, [dirname(path)])
+  }
+  await glowAt($, [path], tone)
+}
+
+// After a shell command: the shown folders are listed again and git read again. What is new, or changed since the command
+// began, glows orange. A file in a closed folder is found through git, so outside a repository only shown folders count.
+// The second of slack covers file systems that keep whole seconds.
+async function shellDone($: EngineInterface, since: number) {
+  const t = await read($, fileTree)
+  if (!t.root) return
+  const from = since - 1000
+  const dirs = shownDirs(t)
+  const before = new Map(dirs.map(d => [norm(d), listings.get(norm(d))]))
+  let isChanged = false
+  for (const dir of dirs) isChanged = (await listDir($, dir)) || isChanged
+  const changed = dirs.flatMap(d => changedIn(d, before.get(norm(d)), listings.get(norm(d)) ?? null, from))
+  isChanged = (await readGit($, t.root)) || isChanged
+  if (git) {
+    const seen = new Set(changed.map(norm))
+    const more = [...git.marks].filter(([, mark]) => !'ID•'.includes(mark)).map(([p]) => p.replace(/\/$/, '')).filter(p => !seen.has(p)).slice(0, 300)
+    const times = await Promise.all(more.map(p => $.fs.stat(p).then(s => s.mtimeMs, () => 0)))
+    changed.push(...more.filter((_, i) => times[i]! >= from))
+  }
+  if (isChanged || changed.length) index = undefined
+  if (isChanged) await redraw($)
+  if (changed.length) await glowAt($, changed.slice(0, 20), 'write')
+}
+
+// Once a second while the tree is shown: folders whose own time moved are listed again (a file made, removed or renamed,
+// by Claude or not), and git's letters are read again after a change or every few seconds.
+async function watchTree($: EngineInterface, t: FileTree) {
+  let isChanged = false
+  for (const dir of await staleDirs($, shownDirs(t))) isChanged = (await listDir($, dir)) || isChanged
+  if (isChanged) {
+    index = undefined
+    isGitStale = true
+  }
+  if (isGitStale || Date.now() - gitAt >= GIT_MS) isChanged = (await readGit($, t.root)) || isChanged
+  if (!isChanged) return
+  if (t.query) await searchFor($, t.query)
+  await redraw($)
+}
+
+// The search: the files under the root walked once, then matched as the person types.
+async function searchFor($: EngineInterface, query: string) {
+  const { root } = await read($, fileTree)
+  if (!root || !query.trim()) return
+  if (index?.root !== root) index = { root, made: indexOf($, root, p => !!git && git.root === root && statusOf(git.marks, root, p) === 'I') }
+  const { paths, isCut } = await index.made
+  if ((await read($, fileTree)).query !== query) return
+  found = { query, paths: matches(paths, query), isCut }
+  await redraw($)
+}
+
+// Opens a file in the preview pane: a new tab, or the one that holds it already. A click in the tree reuses the one tab
+// its clicks keep; a file opened another way that the tab holds stays the person's.
+async function openPreview($: EngineInterface, path: string, via: 'link' | 'tree' | 'tab' = 'link') {
   if (!isWhole(path)) return
+  const t = await read($, fileTree)
   await update($, preview, p => {
     const at = p.tabs.indexOf(path)
-    return at >= 0 ? { ...p, active: at } : { ...p, tabs: [...p.tabs, path], active: p.tabs.length }
+    if (at >= 0) return { ...p, active: at }
+    const kept = via === 'tree' && t.tab ? p.tabs.indexOf(t.tab) : -1
+    if (kept >= 0) return { ...p, tabs: p.tabs.map((tab, i) => (i === kept ? path : tab)), active: kept }
+    return { ...p, tabs: [...p.tabs, path], active: p.tabs.length }
   })
   await update($, pdfPageAt, () => 1)
+  if (via === 'tree' ? t.tab !== path : via === 'link' && t.tab === path) await update($, fileTree, q => ({ ...q, tab: via === 'tree' ? path : '' }))
+  // In a pane too narrow for both, a file opened from a reply is shown instead of the tree.
+  if ((await read($, fileTree)).showFiles) await update($, fileTree, q => ({ ...q, showFiles: false }))
   // Ask for the widest dock, about half the screen: the engine caps it at 45% of the terminal.
   await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
 }
@@ -904,6 +1050,74 @@ step21 stp styl stylus subunit sv svg svh swift taggerscript tao tap tcl tex tex
 txt typescript v vala vb vbnet vbs vbscript vbscript-html verilog vhdl vim wasm wildfly-cli wren wsf x++ x86asm
 xhtml xjb xl xls xlsx xml xpath xq xqm xquery xsd xsl yaml yml zep zephir zone zsh
 `.split(/\s+/))
+
+// The tree as last drawn: its columns (0 when not shown) and the last row its first shown row may be.
+let treeCols = 0
+let treeEnd = 0
+// Below these body columns (a terminal under about 145) the preview beside the tree would be under 40 columns: a table
+// turns into lists and a PDF page gets small. There the tree and the file take the whole pane in turn.
+const NARROW = 64
+// The tree's side of the pane: the search field over the rows that fit, drawn by tree-rows.tsx from the kept listings.
+// `isAlone`: the tree takes the whole pane; `canGoBack`: the file does, and a key brings the tree back.
+async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>, bodyRows: number, shown: string | undefined) {
+  const t = await read($, fileTree)
+  await read($, treeSeen)
+  treeCols = 0
+  if (!t.root) return undefined
+  const isNarrow = e.props.bodyColumns < NARROW
+  if (isNarrow && shown && !t.showFiles) return { columns: 0, canGoBack: true }
+  // Folders not listed yet (as after a reload) are listed off the drawing, which draws again when they are.
+  const missing = shownDirs(t).filter(d => !listings.has(norm(d)))
+  if (missing.length) void ask($, { kind: 'list', dirs: missing }).catch(() => undefined)
+  treeView = Math.max(1, bodyRows - 1)
+  treeCols = isNarrow ? e.props.bodyColumns : Math.min(30, Math.max(18, Math.round(e.props.bodyColumns * 0.35)))
+  const isFound = !!t.query && found?.query === t.query
+  const rows: Row[] = !t.query ? rowsOf(t.root, listings, t.open)
+    : isFound ? found!.paths.map(path => ({ path, name: basename(path), depth: 0, isDir: false, isOpen: false })) : []
+  treeEnd = Math.max(0, rows.length - treeView)
+  const top = Math.min(t.top, treeEnd)
+  drawn = { gen: drawn.gen + 1, rows: rows.slice(top, top + treeView) }
+  // Deep folders indent no further than leaves a name room.
+  const indent = Math.max(0, Math.floor((treeCols - 14) / 2))
+  const marks = git?.root === t.root ? git.marks : undefined
+  const at = (path: string) => path.slice(t.root.length + 1, path.length - basename(path).length - 1)
+  const props: TreeProps = {
+    isMoving: IS_MOVING,
+    gen: drawn.gen,
+    rows: drawn.rows.map((r): TreeRow => {
+      const mark = marks && !r.isNote ? statusOf(marks, t.root, r.path) : undefined
+      const glow = t.glow[norm(r.path)]
+      // A Client's props hold no undefined; a name is cut to what any pane shows.
+      return {
+        text: r.isNote ? `${'  '.repeat(Math.min(r.depth, indent))}  ${r.name}` : `${'  '.repeat(Math.min(r.depth, indent))}${r.isDir ? (r.isOpen ? '▾ ' : '▸ ') : '  '}${printable(r.name).slice(0, 200)}`,
+        ...(glow ? { tone: glow.tone } : {}),
+        ...(shown && norm(r.path) === norm(shown) ? { isShown: true as const } : {}),
+        ...(r.isNote || mark === 'I' ? { isDim: true as const } : {}),
+        ...(mark && mark !== 'I' ? { mark } : {}),
+        ...(t.query && at(r.path) ? { note: printable(at(r.path)).slice(0, 200) } : {}),
+      }
+    }),
+  }
+  if (t.query && !isFound) props.rows = [{ text: '  searching…', isDim: true }]
+  else if (t.query && !rows.length) props.rows = [{ text: '  nothing found', isDim: true }]
+  else if (isFound && found!.isCut && top + treeView >= rows.length) props.rows.push({ text: `  in the first ${INDEX_MAX.toLocaleString('en')} files`, isDim: true })
+  const { Box, Client, Input, Text } = $.ui.resolve(e)
+  const first = isFound ? found!.paths[0] : undefined
+  const tree = (
+    <Box key="tree-side" flexDirection="column" width={treeCols} flexShrink={0}>
+      <Box key="search-row" flexDirection="row" height={1}>
+        <Box flexGrow={1} flexShrink={1} overflow="hidden">
+          <Input key="search" placeholder="search files" value={t.query} submitLabel="open"
+            onInput={value => void update($, fileTree, q => ({ ...q, query: value, top: 0 })).then(() => ask($, { kind: 'search', query: value })).catch(() => undefined)}
+            onSubmit={() => (first ? openPreview($, first, 'tree') : undefined)} />
+        </Box>
+        <Text dimColor> │</Text>
+      </Box>
+      <Client key="tree" module="./tree-rows.tsx" width={treeCols} height={treeView} props={props} />
+    </Box>
+  )
+  return { columns: treeCols, isAlone: isNarrow, tree }
+}
 
 // Code in a frame as wide as its longest line: the language on the top line, the copy icon on the right line beside the
 // first row of code. Neither takes room from the code. A press puts the code alone on the clipboard.
@@ -1461,8 +1675,12 @@ export const register: Register = (on, options) => {
     void measureSession($).catch(() => undefined)
     if (await isMac($)) void sweep($).catch(() => undefined)
     await $.command.register({ name: 'preview', description: 'Open a file (md, pdf, picture, video, audio) in the preview pane: /preview <path>' }).catch(() => undefined)
-    // Watch the active tab: a save redraws the preview.
+    await $.command.register({ name: 'tree', description: 'Show the files of this folder beside the preview' }).catch(() => undefined)
+    // Watch the active tab: a save redraws the preview. Glows and folders opened to show a touch end on time.
     $.clock.every(1000, async () => {
+      const t = await read($, fileTree)
+      if (settle(t, Date.now()) !== t) await update($, fileTree, q => settle(q, Date.now()))
+      if (t.root) await watchTree($, t).catch(() => undefined)
       const p = await read($, preview)
       const path = p.tabs[p.active]
       if (!path || !(await $.fs.exists(path))) return
@@ -1504,6 +1722,72 @@ export const register: Register = (on, options) => {
     return { text: `Preview: ${path}` }
   })
 
+  on('command.run', { command: 'tree' }, async ($, e) => {
+    const root = slashed(await $.session.cwd())
+    forgetListings()
+    git = undefined
+    index = undefined
+    found = undefined
+    // Folders the person opened stay open; those opened only to show a touch don't. All shown are listed before the
+    // first drawing.
+    const t = await read($, fileTree)
+    const open = t.open.filter(d => inside(root, d) && !(norm(d) in t.auto))
+    await listSome($, shownDirs({ ...t, root, open }))
+    await update($, fileTree, q => ({ ...q, root, open, auto: {}, glow: {}, top: 0, showFiles: true, query: '' }))
+    void ask($, { kind: 'git' }).catch(() => undefined)
+    await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
+    return { text: `Files: ${root}` }
+  })
+
+  // A click in the tree: a folder opens or closes, a file is shown in the preview beside it. The row is one the last
+  // drawing showed, so its path is the tree's own.
+  on('ui.message', async ($, e, next) => {
+    if (e.requestId !== PANE || e.element !== 'tree') return next(e)
+    const { press: at, gen } = (e.data ?? {}) as { press?: unknown; gen?: unknown }
+    const row = typeof at === 'number' && gen === drawn.gen ? drawn.rows[at] : undefined
+    const t = await read($, fileTree)
+    if (!row || row.isNote || !isTreeChange(t.root, row.path) || !isWhole(row.path)) return {}
+    if (row.isDir && !row.isOpen) await listSome($, [row.path])
+    await update($, fileTree, q => press(q, row.path, row.isDir))
+    if (!row.isDir) await openPreview($, row.path, 'tree')
+    return {}
+  })
+
+  // The wheel over the tree moves the tree; anywhere else in the pane, the preview as before.
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (!treeCols || !e.pointer || e.pointer.column >= treeCols) return next(e)
+    scrolledAt = Date.now()
+    // At least three rows a tick, as the transcript moves.
+    const by = Math.sign(e.by) * Math.max(3, Math.abs(e.by))
+    const { top } = await read($, fileTree)
+    const to = Math.min(Math.max(0, Math.min(top, treeEnd) + by), treeEnd)
+    if (to !== top) await update($, fileTree, t => ({ ...t, top: to }))
+    return {}
+  })
+
+  // A file Claude reads glows purple in the tree, one it writes or edits orange. The call goes on as it came, unwaited.
+  on('tool.call', { tool: /^(Read|Edit|Write|NotebookEdit)$/ }, async ($, e, next) => {
+    const result = await next(e)
+    const path = 'file_path' in e ? e.file_path : 'notebook_path' in e ? e.notebook_path : undefined
+    if (!result.deny && !result.isError && typeof path === 'string') void ask($, { kind: 'touch', path: slashed(path), tone: e.tool === 'Read' ? 'read' : 'write' }).catch(() => undefined)
+    return result
+  })
+
+  // A shell command may change any file: the tree compares its folders and git's letters from before and after it.
+  on('tool.call', { tool: /^(Bash|PowerShell)$/ }, async ($, e, next) => {
+    const since = Date.now()
+    const result = await next(e)
+    if (!result.deny) void ask($, { kind: 'shell', since }).catch(() => undefined)
+    return result
+  })
+
+  // Whether the tree's search field holds the keys: typing there is the search, and Esc leaves it.
+  on('ui.focus', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const moved = await next(e)
+    if (!moved.deny) isSearching = e.element === 'search'
+    return moved
+  })
+
   on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
     if (e.surface !== 'terminal' || !e.props.isClosed) return next(e)
     const block = await next(e)
@@ -1537,7 +1821,7 @@ export const register: Register = (on, options) => {
   // Off the fullscreen layout nothing says what is on screen, and the terminal itself scrolls.
   on('ui.render', { component: 'AssistantMessage', viewport: { isFullscreen: false }, props: { text } }, async ($, e, next) => (e.surface === 'terminal' && (await drawReply($, e))) || next(e))
 
-  // The preview pane: tabs, an info line, the picture, and Codex's keys.
+  // The preview pane: tabs, an info line, the picture, and Codex's keys; after /tree, the files on its left.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const ui = $.ui.resolve(e)
     const { Box, Text, Button, Image } = ui
@@ -1545,7 +1829,11 @@ export const register: Register = (on, options) => {
     // Read so that a save draws the pane again; the file itself says when it was saved.
     await read($, seen)
     const path = p.tabs[p.active]
-    if (!path) return <Text dimColor>Nothing to preview.</Text>
+    const bodyRows = e.props.scroll?.bodyRows ?? (e.viewport?.rows ?? 30) - 4
+    const side = e.surface === 'terminal' ? await treeSide($, e, bodyRows, path) : undefined
+    if (side?.isAlone) return side.tree
+    const besideTree = (body: JSX.Element) => (side?.tree ? <Box flexDirection="row">{side.tree}{body}</Box> : body)
+    if (!path) return besideTree(<Text dimColor>{side ? ' Click a file to see it here.' : 'Nothing to preview.'}</Text>)
     const mtime = await look($, path)
     const name = (f: string) => f.split('/').pop() ?? f
     const short = (f: string) => (name(f).length > 18 ? `${name(f).slice(0, 8)}…${name(f).slice(-8)}` : name(f))
@@ -1557,7 +1845,7 @@ export const register: Register = (on, options) => {
     const isAudio = canShow && AUDIO.test(path)
     const isPlaying = isAudio && (await read($, playing)) === path
     // One column of room on each side, and a row above and below the picture.
-    const columns = Math.max(10, e.props.bodyColumns - 2)
+    const columns = Math.max(10, e.props.bodyColumns - (side?.columns ?? 0) - 2)
     const isPicture = PICTURE.test(path)
     const named = (key: string, what: string) => <Text><Text color="permission">{key}</Text><Text dimColor>: {what}</Text></Text>
     // As wide as the words it stands in for, so nothing moves.
@@ -1569,6 +1857,7 @@ export const register: Register = (on, options) => {
     // Each with the cells it takes, for the lines they wrap into.
     const keys = [
       ...has(true, 10, () => named('esc', 'close')),
+      ...has(!!side?.canGoBack, 8, () => <Button key="files" plain hotkey="t" onPress={() => update($, fileTree, q => ({ ...q, showFiles: true }))}><Text dimColor>files</Text></Button>),
       ...has(true, 12, () => <Button key="copy-path" plain hotkey="c" onPress={async () => {
         const { isCopied } = await $.ui.copy({ text: path, surface: e.surface })
         await $.ui.toast(isCopied ? 'Path copied' : 'Copy failed')
@@ -1583,7 +1872,6 @@ export const register: Register = (on, options) => {
       ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
     ]
     const lines = wrapped(p.tabs.map(t => short(t).length + 6), columns) + 1 + (p.showPath ? Math.ceil(path.length / columns) : 0) + wrapped(keys.map(k => k.wide + 3), columns)
-    const bodyRows = e.props.scroll?.bodyRows ?? (e.viewport?.rows ?? 30) - 4
     const room = { width: columns, height: Math.max(4, bodyRows - lines - 2) }
     const seat = `${e.props.bodyColumns}x${bodyRows}`
     if (seat !== paneSize) {
@@ -1617,12 +1905,12 @@ export const register: Register = (on, options) => {
       const tabs = q.tabs.filter((_, i) => i !== at)
       return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
     }).then(async () => ((await read($, preview)).tabs.length ? undefined : $.ui.close({ id: PANE })))
-    return (
+    return besideTree(
       <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
         <Box flexDirection="row" flexWrap="wrap">
           {p.tabs.map((tab, i) => (
             <Box key={`tab-${i}-box`} flexDirection="row" marginRight={1}>
-              <Button key={`tab-${i}`} plain hotkey={i < 9 ? String(i + 1) : undefined} onPress={() => openPreview($, tab)}>
+              <Button key={`tab-${i}`} plain hotkey={i < 9 ? String(i + 1) : undefined} onPress={() => openPreview($, tab, 'tab')}>
                 <Text color={i === p.active ? C.link : undefined} bold={i === p.active} dimColor={i !== p.active}>{`${short(tab)} `}</Text>
               </Button>
               <Button key={`close-${i}`} plain onPress={() => close(i)}><Text dimColor>×</Text></Button>
@@ -1652,7 +1940,7 @@ export const register: Register = (on, options) => {
   // Shift+C copies the picture; a hotkey can't tell it from c (copy path), so the key is taken here first. The engine
   // waits 50 ms for the answer and then stops the hook's calls, so the copy runs after it.
   on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
-    if (!(e.key === 'C' || (e.key === 'c' && e.shift)) || e.ctrl || e.meta) return next(e)
+    if (!(e.key === 'C' || (e.key === 'c' && e.shift)) || e.ctrl || e.meta || (await inSearch($))) return next(e)
     const p = await read($, preview)
     const path = p.tabs[p.active]
     if (!path || !PICTURE.test(path) || !(await draws($, path))) return next(e)
@@ -1662,6 +1950,7 @@ export const register: Register = (on, options) => {
 
   // Space plays or stops the audio file shown; like the copy, it runs after the answer.
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'space' }, async ($, e, next) => {
+    if (await inSearch($)) return next(e)
     const p = await read($, preview)
     const path = p.tabs[p.active]
     if (!path || !AUDIO.test(path) || !(await hasDrawing($))) return next(e)
@@ -1675,14 +1964,29 @@ export const register: Register = (on, options) => {
     on('ui.key', { component, key: 'escape' }, async ($, e, next) => {
       // An open completion menu takes the key first.
       if (e.action?.startsWith('autocomplete:') || !(await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)) return next(e)
+      // Esc in the tree's search leaves the search and gives the keys back; the pane stays.
+      if (component === 'Pane' && (await inSearch($))) {
+        isSearching = false
+        leftSearchAt = Date.now()
+        void update($, fileTree, q => ({ ...q, query: '', top: 0 })).catch(() => undefined)
+        return next(e)
+      }
       void $.ui.close({ id: PANE })
       return {}
     })
 
   // Closing the pane (esc, its ×) starts the next preview with no tabs.
   on('ui.close', async ($, e, next) => {
+    // The close that Esc in the search asks for along with the keys: the pane stays.
+    if (e.id === PANE && e.origin.kind === 'person' && Date.now() - leftSearchAt < 1000) return { value: undefined }
     const closed = await next(e)
-    if ((e as { id?: string }).id === PANE) {
+    if (e.id === PANE) {
+      await update($, fileTree, t => ({ ...t, root: '', query: '' }))
+      forgetListings()
+      git = undefined
+      index = undefined
+      found = undefined
+      isSearching = false
       held = undefined
       fittedSize = ''
       // What its tab was playing has no stop button any more.
