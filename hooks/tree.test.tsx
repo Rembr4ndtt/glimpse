@@ -1,5 +1,5 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
-import { activityIn, ancestorsOf, changedIn, dirname, forgetListings, GLOW_MS, glowsOf, inside, join, keyed, listDir, listings, logTouch, matches, middle, norm, parseStatus, press, printable, reveal, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
+import { activityIn, ancestorsOf, changedIn, dirname, editorArgv, forgetListings, GLOW_MS, glowsOf, inside, join, keyed, listDir, listings, logTouch, matches, middle, norm, parseStatus, press, printable, reveal, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
 import { cut, type TreeRow } from './tree-rows'
 import type { EngineInterface } from 'claude-code'
 import type { FileTree } from '../types'
@@ -474,4 +474,14 @@ test('the cursor on a closed folder Claude worked in lists its files under the t
   expect(await ui.find({ type: 'Text', text: /touched by Claude/ })).toBeUndefined()
   expect(await height()).toBe(29)
   await ui.unmount()
+})
+
+test('o opens a file with the command the setting names, at a line, each word one argument and no shell', () => {
+  expect(editorArgv('code -g {path}:{line}', '/p/a b.ts', 12)).toEqual(['code', '-g', '/p/a b.ts:12'])
+  // Without {path} the path goes last.
+  expect(editorArgv('zed', '/p/a.ts', 1)).toEqual(['zed', '/p/a.ts'])
+  // Quotes keep a word whole; what the path holds stays as it is.
+  expect(editorArgv(`"/Apps/My Editor/ed" --line {line} '{path}'`, '/p/$&;rm -rf ~.ts', 3)).toEqual(['/Apps/My Editor/ed', '--line', '3', '/p/$&;rm -rf ~.ts'])
+  // An empty setting names no command: the system's default app opens the file.
+  expect(editorArgv('   ', '/p/a.ts', 1)).toBeUndefined()
 })
