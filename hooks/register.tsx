@@ -231,7 +231,8 @@ async function temp($: EngineInterface) {
   })())
   // Checked before every write: once it is gone (a sweep, the system's cleaner), sips --out writes a file in its place and
   // every later picture fails. Only a folder of this account's that is no link is kept; a file there is a past write's.
-  const made = await $.process.run(['sh', '-c', '[ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ] || { rm -f "$1" && mkdir -p "${1%/*}" && mkdir -m 700 "$1"; }', 'sh', dir])
+  // Pictures converted at once all find it missing: whichever makes it, each checks it after.
+  const made = await $.process.run(['sh', '-c', 'ok() { [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]; }; ok "$1" || { rm -f "$1" 2>/dev/null; mkdir -p "${1%/*}" && mkdir -m 700 "$1" 2>/dev/null; ok "$1"; }', 'sh', dir])
   if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'no temp folder of your own')
   return dir
 }
@@ -292,12 +293,11 @@ const sourceOf = (p: Picture) => (p.file ? { file: p.file, format: 'png' as cons
 const WHOLE = 1.9 * 1024 * 1024
 // A cell in pixels on a Retina screen; the preview asks the terminal for its own, which tmux does not pass on.
 const CELL: Shape = { width: 16, height: 34 }
-// A picture in a reply: at most 56 columns by 20 rows.
-const PLACE: Shape = { width: 56, height: 20 }
-const INLINE: Shape = { width: PLACE.width * CELL.width, height: PLACE.height * CELL.height }
-// A picture in a reply is as small as Claude Code's own thumbnail, and twice that once clicked.
-const THUMB: Shape = { width: 20, height: 7 }
-const LARGE: Shape = { width: THUMB.width * 2, height: THUMB.height * 2 }
+// A picture in a reply: at most 80 columns by 40 rows, as large as Claude Code's own once clicked, so a screenshot's text
+// reads. A click shows it as wide as the reply.
+const PLACE: Shape = { width: 80, height: 40 }
+// Converted once, at most this large, for both sizes: the terminal scales it down well enough.
+const INLINE: Shape = { width: 160 * CELL.width, height: 60 * CELL.height }
 // The columns and rows a picture takes in a place of at most `max` cells: its shape kept, and never larger than it is.
 export function inCells(picture: Shape, max: Shape, cell = CELL): Shape {
   const scale = Math.min(1, (max.width * cell.width) / picture.width, (max.height * cell.height) / picture.height)
@@ -461,7 +461,7 @@ async function serve($: EngineInterface) {
 // Inside tmux Claude Code sends a picture again each time its tab gets the focus, and it is blank until all of it is
 // there; the wait after a scroll grows with the bytes too. So one over this size is drawn with the 256 colors that fit it
 // best, about half the size. The preview shows one picture, large: it keeps every color up to a higher size.
-const lightFrom = (box: Shape) => (Math.max(box.width, box.height) > INLINE.width ? 700 * 1024 : 40 * 1024)
+const lightFrom = (box: Shape) => (box !== INLINE && Math.max(box.width, box.height) > 896 ? 700 * 1024 : 40 * 1024)
 // Any picture sips or ffmpeg reads (or a video's first second) as a PNG under `budget` bytes, no larger than the
 // pixels it is shown in: the terminal scales roughly, sips does it well. Converted once.
 // The Image element's 2 MiB cap holds for a whole tree, so a reply with several pictures splits it.
@@ -1196,6 +1196,8 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   const isThumb = (p?: Block) => p?.kind === 'image' && !AUDIO.test(p.path) && !VIDEO.test(p.path)
   const large = parts.some(isThumb) ? await read($, enlarged) : ''
   const width = Math.max(20, (e.viewport?.columns ?? 80) - 6)
+  // A picture is never taller than the screen, less the prompt below it.
+  const tall = Math.max(7, (e.viewport?.rows ?? 40) - 8)
   const fence = (text: string, key: string) => {
     const m = /^```(\S*)[^\n]*\n?([\s\S]*?)\n?```[^\n]*$/.exec(text)
     const source = m?.[2] ?? text
@@ -1239,6 +1241,9 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   const pictures = await Promise.all(parts.map(async (p): Promise<Picture | undefined> => {
     if (p.kind !== 'image') return undefined
     if (isShown && !swaps) return ask($, { kind: 'png', path: p.path, budget, box: INLINE }).catch(() => undefined)
+    // One that could not be converted would stay an empty place: its link instead.
+    const key = keyOf(p.path, budget, INLINE)
+    if (finished.has(key) && !finished.get(key)) return undefined
     // Not a PNG and not measured yet, as in a new reply: most are near 16:9.
     const shape = shapes.has(p.path) ? shapes.get(p.path) : { width: 16, height: 9 }
     return shape && { png: '', ...shape }
@@ -1272,7 +1277,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     }
     if (VIDEO.test(p.path)) {
       // A video is a still frame here; its button plays it in the system's own player.
-      const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width), height: PLACE.height })
+      const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width), height: Math.min(PLACE.height, tall) })
       return (
         <Box flexDirection="column">
           {drawn(picture, columns, rows, p.alt || p.path, i)}
@@ -1286,8 +1291,8 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       )
     }
     const id = `${e.requestId}:${i}`
-    const max = large === id ? LARGE : THUMB
-    const { width: columns, height: rows } = inCells(picture, { width: Math.min(max.width, width - 2), height: max.height })
+    const max = large === id ? { width: width - 2, height: tall } : { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) }
+    const { width: columns, height: rows } = inCells(picture, max)
     // A button starts one column in; the picture lines up with its frame.
     return (
       <Box flexDirection="column" marginRight={1}>

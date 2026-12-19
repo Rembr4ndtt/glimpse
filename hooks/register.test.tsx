@@ -230,7 +230,7 @@ test('a picture passing by in a scroll keeps its place, without being converted'
     plugin: 'jendela', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
   } as never)
-  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ source: { width: 1, height: 1 }, columns: 15, rows: 7 })
+  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ source: { width: 1, height: 1 }, columns: 63, rows: 29 })
   expect(ran.filter(c => !c.startsWith('sips -g'))).toEqual([])
   await ui.unmount()
 })
@@ -255,7 +255,7 @@ test('an SVG is drawn as a picture as large as its place, whatever size it says,
       plugin: 'jendela', component: 'AssistantMessage', requestId: `s${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
       props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
     } as never)
-    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 20, rows: 5 })
+    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 80, rows: 19 })
     await ui.unmount()
   }
   const pane = await $.ui.mount({
@@ -427,7 +427,7 @@ test('a video filmed upright gets an upright place', async ($, on) => {
     plugin: 'jendela', component: 'AssistantMessage', requestId: 'v1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![Clip](/a/clip.mov)', isFirstOfReply: true },
   } as never)
-  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 24, rows: 20 })
+  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 38, rows: 32 })
   await ui.unmount()
 })
 
@@ -637,7 +637,7 @@ test('a click on a file link opens the preview only for what it draws; other fil
   await ui.unmount()
 })
 
-test('reply pictures are small thumbnails side by side; a click enlarges one, its file name opens the preview', async ($, on) => {
+test('reply pictures are large enough to read; a click enlarges one to the reply\'s width, its file name opens the preview', async ($, on) => {
   const store = new Map<string, { value: unknown; version: number }>()
   const opened: string[] = []
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
@@ -652,22 +652,67 @@ test('reply pictures are small thumbnails side by side; a click enlarges one, it
   on('clock.sleep', () => new Promise(() => {}) as never)
   on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
-  // The first 24 bytes of a 1000 × 1000 PNG.
-  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
+  // The first 24 bytes of a 3000 × 3000 PNG.
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAC7gAAAu4' } }) as never)
   // The test has no engine to draw the row again when its state changes, so each look mounts it anew.
   const mount = () => $.ui.mount({
-    plugin: 'jendela', component: 'AssistantMessage', requestId: 'u1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    plugin: 'jendela', component: 'AssistantMessage', requestId: 'u1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
     props: { text: '![A](/a/one.png)\n\n![B](/a/two.png)', isFirstOfReply: true },
   } as never)
   let ui = await mount()
   const sizes = async () => { await ui.unmount(); ui = await mount(); return (await ui.findAll({ type: 'Image' })).map(i => [i.props.columns, i.props.rows]) }
-  expect(await sizes()).toEqual([[15, 7], [15, 7]])
+  // At most 80 columns by 40 rows; clicked, as wide as the reply (114 columns, less the frame) and the screen allows.
+  expect(await sizes()).toEqual([[80, 38], [80, 38]])
   await ui.press({ key: 'img-0' })
-  expect(await sizes()).toEqual([[30, 14], [15, 7]])
+  expect(await sizes()).toEqual([[112, 53], [80, 38]])
   await ui.press({ key: 'img-0' })
-  expect(await sizes()).toEqual([[15, 7], [15, 7]])
+  expect(await sizes()).toEqual([[80, 38], [80, 38]])
   expect(opened).toEqual([])
   await ui.press({ key: 'name-1' })
   expect(opened).toEqual(['preview'])
+  await ui.unmount()
+})
+
+// Last: it makes this module send file names, as outside tmux in Ghostty.
+test('a picture that cannot be converted is its link, never an empty box, where the terminal is sent file names', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => ({ value: undefined }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const done = (stdout = '', exitCode = 0) => ({ value: { exitCode, stdout, stderr: exitCode ? 'failed' : '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => {
+    const [name, ...args] = e.argv
+    if (name === 'printenv') return done(args[0] === 'TERM_PROGRAM' ? 'ghostty' : args[0] === 'TMPDIR' ? '/t' : '')
+    if (name === 'sh') return done('123')
+    if (name === 'sips' && args[0] === '-g') return done(args.filter(a => a.startsWith('/')).map(f => `${f}\n  pixelWidth: 2000\n  pixelHeight: 2000`).join('\n'))
+    // The second picture fails to convert, as when its temp folder could not be made.
+    if (args.includes('/a/bad.png')) return done('', 1)
+    return done()
+  })
+  await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+  const mount = () => $.ui.mount({
+    plugin: 'jendela', component: 'AssistantMessage', requestId: 'f1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
+    props: { text: '![A](/a/good.png)\n\n![B](/a/bad.png)', isFirstOfReply: true, onScreen: { first: 0, last: 30 } },
+  } as never)
+  let ui = await mount()
+  for (let i = 0; i < 100 && (await ui.findAll({ type: 'Image' })).length > 1; i++) {
+    await new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, 20))
+    await ui.unmount()
+    ui = await mount()
+  }
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
+  expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain('/a/bad.png')
   await ui.unmount()
 })
