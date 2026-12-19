@@ -2076,9 +2076,9 @@ export const register: Register = (on, options) => {
     const cut = isMd ? whole : undefined
     // Code's source holds no control character but tab and newline.
     const code = isMd ? undefined : whole?.replace(/\r\n?/g, '\n').replace(/[\0-\x08\x0b-\x1f\x7f-\x9f]/g, '?').replace(/\n$/, '')
-    // The first line of code in view, for o: above the code are the tabs, the info line and the path.
+    // The first line of code in view, for o: the pane scrolls the code's box alone, so its offset counts code rows.
     // shortcut: a long line that wraps counts as one row; exact only while no line above the view wraps.
-    if (code !== undefined) previewAt = { path, line: Math.max(1, (e.props.scroll?.offset ?? 0) - wrapped(p.tabs.map(t => short(t).length + 6), columns) - 1 - (p.showPath ? Math.ceil(path.length / columns) : 0) + 1) }
+    if (code !== undefined) previewAt = { path, line: (e.props.scroll?.offset ?? 0) + 1 }
     // The file as the one fence of a page, longer than any run of backticks in it, so Claude Code draws it as code where it can't be a diagram.
     const mark = '`'.repeat(Math.max(3, ...(cut?.match(/`+/g) ?? []).map(r => r.length + 1)))
     const md = cut !== undefined && isMermaid ? `${mark}mermaid\n${cut.replace(/\n+$/, '')}\n${mark}` : cut
