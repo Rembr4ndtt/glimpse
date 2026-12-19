@@ -20,3 +20,6 @@ What the tests can't see: how it looks and reacts in a real terminal. Run these 
 | 14 | Press `/`, type part of a file name, press `enter`; then `Esc` and `q` | Matching files with their folder; the first opens; `Esc` leaves the search, `q` closes the tree and the file stays | all |
 | 15 | In a git repository, change a file and add one | `M` and `U` beside them within a few seconds | all |
 | 16 | With the tree open, ask Claude to read one file and edit another, then scroll the chat fast while they glow | The first glows purple, the second orange; the chat scrolls as it does without the tree | all |
+| 17 | With the tree open and a folder closed, ask Claude to read a file inside it; move the cursor onto that folder | The folder glows and stays closed; under the tree, the folder's name and the files Claude touched in it, newest first, `read` or `changed` | all |
+| 18 | Press `1`, or click a row of that list | The file opens on the right; the tree opens down to it with the cursor on it, and the list goes | all |
+| 19 | With **Edit with** set to your editor, open a code file from the tree, scroll it, press `o` | The editor opens the file at the first line the preview showed | all |

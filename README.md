@@ -145,7 +145,7 @@ If the prompt has text in it, click the preview once before using a key other th
 
 Run `/tree` to see the files of the folder you started Claude in, left of the preview. Click a file, or move to it and press `enter`, and it opens on the right: Markdown, mermaid files, pictures, SVG, PDF, video and audio as above, and any other text file as source with line numbers. A link to a code file in a reply still opens in Claude Code's own view.
 
-A file Claude reads glows purple for a moment and one it changes glows orange; a closed folder opens to show it. Letters from `git status` mark changed (`M`), new (`U`), added (`A`), deleted (`D`), renamed (`R`) and conflicted (`!`) files, and ignored ones are dim. The tree follows the disk within about a second.
+A file Claude reads glows purple for a moment and one it changes glows orange; inside a closed folder, the folder glows instead (orange when anything in it changed). Put the cursor on such a folder and the foot of the tree lists the files Claude read or changed in it this session, newest first: press a row's number, or click it, to open the file and the tree down to it. Letters from `git status` mark changed (`M`), new (`U`), added (`A`), deleted (`D`), renamed (`R`) and conflicted (`!`) files, and ignored ones are dim. The tree follows the disk within about a second.
 
 | Key | What it does |
 |---|---|
@@ -153,6 +153,8 @@ A file Claude reads glows purple for a moment and one it changes glows orange; a
 | `enter` | Open a file, or open and close a folder |
 | `l` or `→` | Open a folder, or the file |
 | `h` or `←` | Close a folder, or go up to it |
+| `o` | Open the file in your editor at the line the preview shows (`code -g` unless you change **Edit with** in `/config`); pictures, PDFs and other files in their own app |
+| `1`–`5` | Open a file from the list under the tree |
 | `/` | Search file names; `enter` opens the first, `Esc` leaves the search |
 | `q` | Close the tree; the file stays open |
 | `t` | In a narrow pane, go back to the tree |
@@ -211,6 +213,7 @@ Run `/config` and set glimpse's **Palette**:
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached. With the file tree open, `git` reads the status of your files.
 - **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `rsvg-convert`, if installed, draws SVG files, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs, and inside tmux `tmux` says which terminal is attached. With the file tree open, `git` reads the status of your files.
 - **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`; with the file tree open, `git` reads the status of your files.
+- **Your editor:** `o` in the file tree runs the command set in **Edit with** (`code` unless you change it), with the file's path and a line number as arguments, and no shell in between.
 
 ## Troubleshooting
 
