@@ -1491,6 +1491,8 @@ export const register: Register = (on, options) => {
     ownPastes.clear()
     above = thumbsAbove()
     lastRow = undefined
+    // The next conversation never heard the last sender line.
+    lastFrom = undefined
     // On macOS a plugin loaded anew takes the folder over.
     const goesOn = e.reason === 'clear' || e.reason === 'resume' || (e.reason === 'unload' && (await isMac($)))
     if (!goesOn && tempDir) await tempDir.then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
