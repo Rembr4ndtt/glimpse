@@ -1415,15 +1415,16 @@ The person reads your replies in a terminal that opens local files. A file you r
 - PDF, Markdown and any other file: [name](/full/path). One click opens it beside the chat.` : ' as [name](/full/path). One click opens it beside the chat.'}
 
 Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
-// Under Remote Control, one line each time a message comes from elsewhere than the last: a session note is fixed at its
-// first render, and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352). Nothing tells
-// the phone from claude.ai, and in the phone app neither a path picture nor a link to a file opens (2.1.353), so every
-// file goes by SendUserFile; a softer line lost to the Showing files note. Each line holds until the next: a message with
-// none made Claude tell the person so. Called before its schema was loaded, SendUserFile got a guessed input and the app
-// showed failed sends; told where the rule came from, Claude wrote "per hook" in the reply.
-export const FROM_APP = 'From this message on, the person reads this chat in the Claude app or on claude.ai, not in the terminal, until a line says otherwise. Files on this computer do not open there: a ![](/path) picture or a [name](/path) link to one shows nothing. So send every file they should see, pictures, videos, PDFs, Markdown and any other, with SendUserFile, even when you also name or link it; load it with ToolSearch first if its schema is not loaded. This overrides the Showing files note and any instruction to put pictures in the reply as ![alt](/path). Say nothing about this line.'
-export const FROM_TERMINAL = 'From this message on, the person types at the terminal, until a line says otherwise: show files as the Showing files note says, not with SendUserFile.'
-let lastFrom: 'composer' | 'bridge' | undefined
+// Under Remote Control, one line when it turns on and one when it turns off: a session note is fixed at its first render,
+// and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352). Nothing tells the phone from
+// claude.ai, nor where a message typed at the terminal is read: a person typed at the Mac and read the reply on the phone,
+// where neither a path picture nor a link to a file opens (2.1.353). So every file goes by SendUserFile, which the
+// terminal shows too. A softer line lost to the Showing files note. Each line holds until the next: a message with none
+// made Claude tell the person so. Called before its schema was loaded, SendUserFile got a guessed input and the app showed
+// failed sends; told where the rule came from, Claude wrote "per hook" in the reply.
+export const REMOTE_ON = 'From this message on, Remote Control is on, until a line says otherwise: the person may read this chat in the Claude app or on claude.ai, even a message typed at the terminal. Files on this computer do not open there: a ![](/path) picture or a [name](/path) link to one shows nothing. So send every file they should see, pictures, videos, PDFs, Markdown and any other, with SendUserFile, which the terminal shows too, even when you also name or link it; load it with ToolSearch first if its schema is not loaded. This overrides the Showing files note and any instruction to put pictures in the reply as ![alt](/path). Say nothing about this line.'
+export const REMOTE_OFF = 'From this message on, Remote Control is off: show files as the Showing files note says, not with SendUserFile.'
+let told: boolean | undefined
 
 export const register: Register = (on, options) => {
   C = PALETTES[String(options.palette)] ?? PALETTES.theme!
@@ -1431,7 +1432,7 @@ export const register: Register = (on, options) => {
     on('prompt.compose', async ($, e, next) => {
       const { sections } = await next(e)
       if (!e.surfaces.includes('terminal')) return { sections }
-      // The note is fixed at its first render, so it waits for the ffmpeg answer. Remote Control is told per message (FROM_APP).
+      // The note is fixed at its first render, so it waits for the ffmpeg answer. Remote Control is told per message (REMOTE_ON).
       await findFfmpeg($).catch(() => undefined)
       return { sections: [...sections, { id: 'glimpse:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
     })
@@ -1460,13 +1461,10 @@ export const register: Register = (on, options) => {
     const from = e.origin.kind
     if (options.tellClaude === false || e.command || (from !== 'composer' && from !== 'bridge')) return next(e)
     // Claude Code offers SendUserFile only while Remote Control is on (2.1.352).
-    if (!(await $.tool.list().catch(() => [])).some(t => t.name === 'SendUserFile')) {
-      lastFrom = undefined
-      return next(e)
-    }
-    if (from === lastFrom) return next(e)
-    lastFrom = from
-    return next({ ...e, context: [...(e.context ?? []), from === 'bridge' ? FROM_APP : FROM_TERMINAL] })
+    const remote = (await $.tool.list().catch(() => [])).some(t => t.name === 'SendUserFile')
+    if (remote === (told ?? false)) return next(e)
+    told = remote
+    return next({ ...e, context: [...(e.context ?? []), remote ? REMOTE_ON : REMOTE_OFF] })
   })
 
   // Small thumbnails of the draft's pictures, side by side above the prompt, where Claude Code doesn't show its own.
@@ -1545,13 +1543,13 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last sender line; a compaction may drop it.
+  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last Remote Control line; a compaction may drop it.
   on('session.compact', async ($, e, next) => {
-    if (e.trigger !== 'precompute' && !e.agentId) lastFrom = undefined
+    if (e.trigger !== 'precompute' && !e.agentId) told = undefined
     return next(e)
   })
   on('session.load', async ($, e, next) => {
-    lastFrom = undefined
+    told = undefined
     const done = await next(e)
     void measureSession($).catch(() => undefined)
     return done

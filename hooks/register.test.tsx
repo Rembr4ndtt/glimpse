@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, FROM_APP, FROM_TERMINAL, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped, zoomed } from './register'
+import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -477,31 +477,32 @@ test('the session note stays the terminal one under Remote Control, since a sess
   expect(told.sections).toEqual([{ id: 'glimpse:showing-files', text: showing(true), scope: 'session' }])
 })
 
-test('under Remote Control each change of where a message came from gets one line on how to show files', async ($, on) => {
+test('Remote Control gets one line when it turns on and one when it turns off, wherever a message is typed', async ($, on) => {
   let tools = ['Read', 'SendUserFile']
   on('tool.list', () => ({ value: tools.map(name => ({ name, description: '' })) as never }))
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   const send = async (kind: 'composer' | 'bridge') => (await $.prompt.submit({ text: 'hi', wait: false, origin: { kind } })).context ?? []
-  // Measured on 2.1.352: one line per switch made claude.ai messages get SendUserFile and terminal ones a path picture.
-  expect(await send('bridge')).toEqual([FROM_APP])
+  // A message typed at the Mac was read on the phone: the terminal is no sign of where the reply is read.
+  expect(await send('composer')).toEqual([REMOTE_ON])
   expect(await send('bridge')).toEqual([])
-  expect(await send('composer')).toEqual([FROM_TERMINAL])
   expect(await send('composer')).toEqual([])
-  expect(await send('bridge')).toEqual([FROM_APP])
   tools = ['Read']
+  expect(await send('composer')).toEqual([REMOTE_OFF])
   expect(await send('composer')).toEqual([])
   tools = ['Read', 'SendUserFile']
-  // Remote Control on again: Claude Code's own reminder says SendUserFile, so the first terminal message hears otherwise.
-  expect(await send('composer')).toEqual([FROM_TERMINAL])
+  expect(await send('bridge')).toEqual([REMOTE_ON])
   // /clear, a resume or a rewind swaps in a conversation that may never have heard the last line; a compaction may drop it.
-  expect(await send('bridge')).toEqual([FROM_APP])
   await $.session.load({ id: 'other' }).catch(() => undefined)
-  expect(await send('bridge')).toEqual([FROM_APP])
+  expect(await send('composer')).toEqual([REMOTE_ON])
   await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
-  expect(await send('bridge')).toEqual([FROM_APP])
+  expect(await send('bridge')).toEqual([REMOTE_ON])
   // Compacting ahead of time keeps the conversation as it is until it is used.
   await $.session.compact({ trigger: 'precompute' } as never).catch(() => undefined)
   expect(await send('bridge')).toEqual([])
+  // Without Remote Control a session hears nothing.
+  tools = ['Read']
+  await $.session.load({ id: 'third' }).catch(() => undefined)
+  expect(await send('composer')).toEqual([])
 })
 
 test('files Claude sends with SendUserFile take the place of Claude Code\'s list: a picture, then each name with its size', async ($, on) => {
