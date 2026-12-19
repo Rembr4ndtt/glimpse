@@ -677,6 +677,45 @@ test('reply pictures are large enough to read; a click enlarges one to the reply
   await ui.unmount()
 })
 
+test('a click on a copy icon in a reply leaves the keys with the preview that held them', async ($, on) => {
+  const focused: unknown[] = []
+  let pane = { id: 'preview', title: 'Preview', isShown: true, isFocused: false, isPlaced: true }
+  const store = new Map<string, { value: unknown; version: number }>([['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/notes.md'], active: 0, showPath: false } }, version: 1 }]])
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('fs.read', () => ({ value: '# Notes' }))
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+  on('clock.sleep', () => ({ value: undefined }))
+  on('ui.panes', () => ({ value: [pane] }) as never)
+  on('ui.open', (_, e) => { focused.push((e as { focus?: true }).focus); return { value: undefined } as never })
+  on('ui.render', { component: 'CodeBlock' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>code</Text> })
+  const drawPane = async (isFocused: boolean) => (await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })).unmount()
+  const block = await $.ui.mount({
+    plugin: 'glimpse', component: 'CodeBlock', requestId: 'k1', surface: 'terminal',
+    props: { language: 'bash', source: 'ls', isClosed: true },
+  })
+  // The click takes the keys to the prompt before the press runs; the pane was last drawn holding them.
+  await drawPane(true)
+  await block.press({ key: 'copy' })
+  expect(focused).toEqual([true])
+  // A pane the person had left, or one closed since, is not brought back.
+  await drawPane(false)
+  await block.press({ key: 'copy' })
+  await drawPane(true)
+  pane = { ...pane, isPlaced: false }
+  await block.press({ key: 'copy' })
+  expect(focused).toEqual([true])
+  await block.unmount()
+})
+
 // Last: it makes this module send file names, as outside tmux in Ghostty.
 test('a picture that cannot be converted is its link, never an empty box, where the terminal is sent file names', async ($, on) => {
   const store = new Map<string, { value: unknown; version: number }>()
