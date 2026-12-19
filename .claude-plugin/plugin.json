@@ -34,6 +34,12 @@
       "title": "Tell Claude how to show files",
       "description": "Adds a short note to Claude's instructions, so files it wants you to see come as pictures or links instead of bare paths. Applies to new sessions.",
       "default": true
+    },
+    "editor": {
+      "type": "string",
+      "title": "Edit with",
+      "description": "What o in the file tree runs for a text or code file: {path} is the file and {line} the first line the preview shows of it (1 when it shows another file); without {path} the path goes last. Words split on spaces, quotes keep a word whole, and no shell runs it: it should start the editor and return, for example zed {path}:{line} or subl {path}:{line}. Empty: the system's default app, which also opens pictures, PDFs and other files.",
+      "default": "code -g {path}:{line}"
     }
   }
 }

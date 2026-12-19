@@ -127,6 +127,15 @@ export function middle(rel: string, room: number) {
 // The tree opened down to a file, with the cursor on it.
 export const reveal = (t: FileTree, path: string): FileTree => ({ ...t, open: [...new Set([...t.open.map(norm), ...ancestorsOf(path, t.root)])], cursor: path })
 
+// The command `o` runs for a text file, from the person's setting: words split on spaces, quotes keep a word whole,
+// {path} and {line} filled in, the path last when no word names it. Run as it is, by no shell; undefined when empty.
+export function editorArgv(command: string, path: string, line: number) {
+  const words = [...command.matchAll(/"([^"]*)"|'([^']*)'|(\S+)/g)].map(m => m[1] ?? m[2] ?? m[3]!)
+  if (!words.length) return undefined
+  const argv = words.map(w => w.replace(/\{path\}/g, () => path).replace(/\{line\}/g, () => String(line)))
+  return words.some(w => w.includes('{path}')) ? argv : [...argv, path]
+}
+
 // The person's click. A folder opens or closes; a file is shown instead of the tree in a narrow pane.
 export function press(t: FileTree, path: string, isDir: boolean): FileTree {
   if (!isDir) return { ...t, showFiles: false }

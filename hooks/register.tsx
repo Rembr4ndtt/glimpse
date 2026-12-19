@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
 import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
-import { activityIn, ancestorsOf, basename, changedIn, dirname, forgetListings, gitStatus, glowsOf, indexOf, INDEX_MAX, inside, keyed, listDir, listings, logTouch, matches, middle, norm, press, printable, reveal, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row, type Touch } from './tree'
+import { activityIn, ancestorsOf, basename, changedIn, dirname, editorArgv, forgetListings, gitStatus, glowsOf, indexOf, INDEX_MAX, inside, keyed, listDir, listings, logTouch, matches, middle, norm, press, printable, reveal, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row, type Touch } from './tree'
 import type { TreeProps, TreeRow } from './tree-rows'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
@@ -215,6 +215,18 @@ async function openFile($: EngineInterface, path: string) {
   }
   const done = await $.process.run(command).catch(() => undefined)
   if (done?.exitCode !== 0) await $.ui.toast(`Could not open ${path}`)
+}
+
+// o in the tree: a text file opens with the person's command (setting `editor`) at the first line the preview shows of
+// it; any other file, or with the setting empty, in the system's default app.
+let editWith = ''
+let previewAt = { path: '', line: 1 }
+async function editFile($: EngineInterface, path: string) {
+  const head = isMedia(path) ? undefined : await $.fs.read(path, { length: 8192 }).catch(() => undefined)
+  const argv = head !== undefined && !head.includes('\0') ? editorArgv(editWith, path, previewAt.path === path ? previewAt.line : 1) : undefined
+  if (!argv) return openFile($, path)
+  const done = await $.process.run(argv).catch(() => undefined)
+  if (done?.exitCode !== 0) await $.ui.toast(`Could not open ${path} with ${argv[0]}`)
 }
 
 // Temp files live in a folder only this account can open (0700). On macOS it is in the person's own temp folder, named for
@@ -1723,6 +1735,7 @@ let lastFrom: 'composer' | 'bridge' | undefined
 
 export const register: Register = (on, options) => {
   C = PALETTES[String(options.palette)] ?? PALETTES.theme!
+  editWith = String(options.editor ?? '')
   if (options.tellClaude !== false) {
     on('prompt.compose', async ($, e, next) => {
       const { sections } = await next(e)
@@ -1896,9 +1909,10 @@ export const register: Register = (on, options) => {
   })
 
   // The tree's keys, while the pane holds them and the tree is shown: arrows and j/k move, enter opens, h/l close and
-  // open, q closes the tree, / goes to the search, a number picks a row of the list under the tree (else it is the
-  // preview's tab). Typing in the search is the search's. The answer comes first (50 ms); listing and opening run after it.
-  on('ui.key', { component: 'Pane', requestId: PANE, key: /^(up|down|left|right|return|[jkhlq/1-9])$/ }, async ($, e, next) => {
+  // open, q closes the tree, / goes to the search, o opens the file under the cursor in the editor (else it is the
+  // preview's), a number picks a row of the list under the tree (else it is the preview's tab). Typing in the search is
+  // the search's. The answer comes first (50 ms); listing and opening run after it.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: /^(up|down|left|right|return|[jkhlqo/1-9])$/ }, async ($, e, next) => {
     if (!treeCols || e.ctrl || e.meta || e.shift || (await inSearch($))) return next(e)
     if (e.key === 'q') {
       void closeTree($).catch(() => undefined)
@@ -1906,6 +1920,13 @@ export const register: Register = (on, options) => {
     }
     if (e.key === '/') {
       void $.ui.focus({ requestId: PANE, key: 'search' }).then(r => { if (!r.deny) isSearching = true }).catch(() => undefined)
+      return {}
+    }
+    if (e.key === 'o') {
+      const { cursor } = await read($, fileTree)
+      const row = cursor ? shownRows.find(r => norm(r.path) === norm(cursor)) : undefined
+      if (!row || row.isDir || row.isNote) return next(e)
+      void editFile($, row.path).catch(() => undefined)
       return {}
     }
     if (/^\d$/.test(e.key)) {
@@ -2055,6 +2076,9 @@ export const register: Register = (on, options) => {
     const cut = isMd ? whole : undefined
     // Code's source holds no control character but tab and newline.
     const code = isMd ? undefined : whole?.replace(/\r\n?/g, '\n').replace(/[\0-\x08\x0b-\x1f\x7f-\x9f]/g, '?').replace(/\n$/, '')
+    // The first line of code in view, for o: above the code are the tabs, the info line and the path.
+    // shortcut: a long line that wraps counts as one row; exact only while no line above the view wraps.
+    if (code !== undefined) previewAt = { path, line: Math.max(1, (e.props.scroll?.offset ?? 0) - wrapped(p.tabs.map(t => short(t).length + 6), columns) - 1 - (p.showPath ? Math.ceil(path.length / columns) : 0) + 1) }
     // The file as the one fence of a page, longer than any run of backticks in it, so Claude Code draws it as code where it can't be a diagram.
     const mark = '`'.repeat(Math.max(3, ...(cut?.match(/`+/g) ?? []).map(r => r.length + 1)))
     const md = cut !== undefined && isMermaid ? `${mark}mermaid\n${cut.replace(/\n+$/, '')}\n${mark}` : cut
