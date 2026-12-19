@@ -844,8 +844,8 @@ async function glowAt($: EngineInterface, paths: string[], tone: Tone) {
   const t = await read($, fileTree)
   const within = paths.filter(p => isTreeChange(t.root, p))
   if (!within.length) return
-  for (const p of within) logTouch(touchLog, p, tone)
   const now = Date.now()
+  for (const p of within) logTouch(touchLog, p, tone, now)
   await update($, fileTree, q => {
     const lit = touch(q, within, tone, now)
     if (lit.query || now - scrolledAt < QUIET_MS) return lit
@@ -906,8 +906,8 @@ async function startFollowing($: EngineInterface) {
   const last = await $.session.messages({ last: 1 }).catch(() => undefined)
   readTo = last && !('deny' in last) ? last.at(-1)?.uuid : undefined
 }
-// Every file Claude touched this session inside the tree, for the list under it: the transcript so far when the tree
-// opens, then each glow.
+// Every file Claude touched this session inside the tree, for the list under it: the changes in the transcript so far
+// when the tree opens (it gives no times, so earlier reads may be older than a read is kept), then each glow.
 const touchLog = new Map<string, Touch>()
 async function seedTouches($: EngineInterface, root: string) {
   touchLog.clear()
@@ -915,7 +915,7 @@ async function seedTouches($: EngineInterface, root: string) {
   if ('deny' in rows) return
   for (const use of rows.flatMap(r => r.toolUses)) {
     const path = use.input.file_path ?? use.input.notebook_path
-    if (FILE_TOOLS.test(use.tool) && use.text !== undefined && !use.isError && typeof path === 'string' && isTreeChange(root, slashed(path))) logTouch(touchLog, slashed(path), use.tool === 'Read' ? 'read' : 'write')
+    if (FILE_TOOLS.test(use.tool) && use.tool !== 'Read' && use.text !== undefined && !use.isError && typeof path === 'string' && isTreeChange(root, slashed(path))) logTouch(touchLog, slashed(path), 'write', Date.now())
   }
 }
 async function followClaude($: EngineInterface) {
@@ -1213,7 +1213,8 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
     : isFound ? found!.paths.map(path => ({ path, name: basename(path), depth: 0, isDir: false, isOpen: false })) : []
   // The cursor on a closed folder Claude worked in lists those files under the tree, which gives up the rows they take.
   const at = e.props.isFocused && t.cursor ? rows.findIndex(r => norm(r.path) === norm(t.cursor)) : -1
-  const recent = at >= 0 && rows[at]!.isDir && !rows[at]!.isOpen ? activityIn(touchLog, rows[at]!.path) : []
+  // shortcut: a read past its time leaves at the next drawing, not on the minute; a timer is the upgrade if that shows.
+  const recent = at >= 0 && rows[at]!.isDir && !rows[at]!.isOpen ? activityIn(touchLog, rows[at]!.path, Date.now()) : []
   const listRows = recent.length ? 2 + Math.min(ACTIVITY_MAX, recent.length) + (recent.length > ACTIVITY_MAX ? 1 : 0) : 0
   activity = recent.slice(0, ACTIVITY_MAX).map(x => x.path)
   treeView = Math.max(1, bodyRows - 1 - listRows)

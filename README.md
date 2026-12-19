@@ -145,7 +145,7 @@ If the prompt has text in it, click the preview once before using a key other th
 
 Run `/tree` to see the files of the folder you started Claude in, left of the preview. Click a file, or move to it and press `enter`, and it opens on the right: Markdown, mermaid files, pictures, SVG, PDF, video and audio as above, and any other text file as source with line numbers. A link to a code file in a reply still opens in Claude Code's own view.
 
-A file Claude reads glows purple for a moment and one it changes glows orange; inside a closed folder, the folder glows instead (orange when anything in it changed). Put the cursor on such a folder and the foot of the tree lists the files Claude read or changed in it this session, newest first: press a row's number, or click it, to open the file and the tree down to it. Letters from `git status` mark changed (`M`), new (`U`), added (`A`), deleted (`D`), renamed (`R`) and conflicted (`!`) files, and ignored ones are dim. The tree follows the disk within about a second.
+A file Claude reads glows purple for a moment and one it changes glows orange; inside a closed folder, the folder glows instead (orange when anything in it changed). Put the cursor on such a folder and the foot of the tree lists the files Claude changed in it this session and those it read in the last 15 minutes, newest first: press a row's number, or click it, to open the file and the tree down to it. Letters from `git status` mark changed (`M`), new (`U`), added (`A`), deleted (`D`), renamed (`R`) and conflicted (`!`) files, and ignored ones are dim. The tree follows the disk within about a second.
 
 | Key | What it does |
 |---|---|

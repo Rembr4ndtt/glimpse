@@ -103,17 +103,25 @@ export function glowsOf(rows: Row[], glow: FileTree['glow'], root: string) {
   return out
 }
 
-// The files Claude touched this session, oldest first, by path in the one spelling: a touch moves its file last, and a
-// file once changed stays changed.
-export type Touch = { path: string; tone: Tone }
-export function logTouch(log: Map<string, Touch>, path: string, tone: Tone) {
+// The files Claude touched this session, oldest first, by path in the one spelling, each with when it was last touched:
+// a touch moves its file last, a file once changed stays changed, and past TOUCHES_MAX the oldest go.
+export type Touch = { path: string; tone: Tone; at: number }
+export const TOUCHES_MAX = 200
+// How long a file only read stays in the list after its last read; a changed one stays all session.
+export const READ_KEPT_MS = 15 * 60_000
+export function logTouch(log: Map<string, Touch>, path: string, tone: Tone, now: number) {
   const key = norm(path)
   const was = log.get(key)
   log.delete(key)
-  log.set(key, { path, tone: was?.tone === 'write' ? 'write' : tone })
+  log.set(key, { path, tone: was?.tone === 'write' ? 'write' : tone, at: now })
+  for (const old of log.keys()) {
+    if (log.size <= TOUCHES_MAX) break
+    log.delete(old)
+  }
 }
-// Those inside a folder, newest first.
-export const activityIn = (log: Map<string, Touch>, dir: string) => [...log.values()].filter(x => inside(dir, x.path) && norm(x.path) !== norm(dir)).reverse()
+// Those inside a folder still kept, newest first.
+export const activityIn = (log: Map<string, Touch>, dir: string, now: number) =>
+  [...log.values()].filter(x => inside(dir, x.path) && norm(x.path) !== norm(dir) && (x.tone === 'write' || now - x.at < READ_KEPT_MS)).reverse()
 
 // A path cut in its middle to `room` characters: its first folder and its name, else its name, else the name's end.
 export function middle(rel: string, room: number) {
