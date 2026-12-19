@@ -16,3 +16,7 @@ What the tests can't see: how it looks and reacts in a real terminal. Run these 
 | 10 | Scroll up and down fast in a long session | The reply you were reading stays where it was | all |
 | 11 | Click a link to a picture, then press `o` | It opens in its own app | Windows, WSL |
 | 12 | Ask for a small mermaid flowchart and a pie, then one too wide for the window; run `/preview` on a `.mmd` file | The first two are drawn in box lines, the last shows its source, the file opens as one diagram; copy gives the source | all |
+| 13 | Run `/tree`, move with `j` and `k`, press `enter` on a `.md`, a picture and a `.ts` file | The files show left of the preview; the cursor row is highlighted; each file opens on the right, the `.ts` as highlighted source with line numbers | all |
+| 14 | Press `/`, type part of a file name, press `enter`; then `Esc` and `q` | Matching files with their folder; the first opens; `Esc` leaves the search, `q` closes the tree and the file stays | all |
+| 15 | In a git repository, change a file and add one | `M` and `U` beside them within a few seconds | all |
+| 16 | With the tree open, ask Claude to read one file and edit another, then scroll the chat fast while they glow | The first glows purple, the second orange; the chat scrolls as it does without the tree | all |

@@ -141,6 +141,24 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 
 If the prompt has text in it, click the preview once before using a key other than `Esc`.
 
+### File tree
+
+Run `/tree` to see the files of the folder you started Claude in, left of the preview. Click a file, or move to it and press `enter`, and it opens on the right: Markdown, mermaid files, pictures, SVG, PDF, video and audio as above, and any other text file as source with line numbers. A link to a code file in a reply still opens in Claude Code's own view.
+
+A file Claude reads glows purple for a moment and one it changes glows orange; a closed folder opens to show it. Letters from `git status` mark changed (`M`), new (`U`), added (`A`), deleted (`D`), renamed (`R`) and conflicted (`!`) files, and ignored ones are dim. The tree follows the disk within about a second.
+
+| Key | What it does |
+|---|---|
+| `↑` `↓` or `j` `k` | Move |
+| `enter` | Open a file, or open and close a folder |
+| `l` or `→` | Open a folder, or the file |
+| `h` or `←` | Close a folder, or go up to it |
+| `/` | Search file names; `enter` opens the first, `Esc` leaves the search |
+| `q` | Close the tree; the file stays open |
+| `t` | In a narrow pane, go back to the tree |
+
+The keys work while the pane has the focus. In a terminal narrower than about 145 columns the tree and the file take the pane in turn.
+
 ## Where it works
 
 | | macOS | Linux | Windows, WSL |
@@ -186,12 +204,13 @@ Run `/config` and set glimpse's **Palette**:
 - **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line goes with a message each time it comes from somewhere else than the last one: from the Claude app or claude.ai, Claude sends files with SendUserFile; typed at the terminal, it shows them as the note says. You can read both in [`register.tsx`](hooks/register.tsx) (`showing`, `FROM_APP`, `FROM_TERMINAL`) and turn them off in `/config`.
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, glimpse reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
+- **The file tree:** only while `/tree` is open. It lists the folders it shows, walks the folder once for a search, runs `git status` on this computer every few seconds, and reads the newest rows of the session's transcript once a second to see which files Claude read or changed. With the tree closed it reads nothing, and it never waits on Claude's tool calls.
 - **Claude Code's settings file:** once per session, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where glimpse shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
-- **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached.
-- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `rsvg-convert`, if installed, draws SVG files, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs, and inside tmux `tmux` says which terminal is attached.
-- **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`.
+- **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached. With the file tree open, `git` reads the status of your files.
+- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `rsvg-convert`, if installed, draws SVG files, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs, and inside tmux `tmux` says which terminal is attached. With the file tree open, `git` reads the status of your files.
+- **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`; with the file tree open, `git` reads the status of your files.
 
 ## Troubleshooting
 
