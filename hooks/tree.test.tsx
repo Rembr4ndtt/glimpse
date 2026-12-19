@@ -1,5 +1,5 @@
 import { expect, mock, test, type TestBody } from 'claude-code/testing'
-import { ancestorsOf, changedIn, CLOSE_MS, dirname, forgetListings, GLOW_MS, inside, join, keyed, listDir, listings, matches, norm, parseStatus, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
+import { ancestorsOf, changedIn, dirname, forgetListings, GLOW_MS, glowsOf, inside, join, keyed, listDir, listings, matches, norm, parseStatus, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Entry, type Listings } from './tree'
 import { cut, type TreeRow } from './tree-rows'
 import type { EngineInterface } from 'claude-code'
 import type { FileTree } from '../types'
@@ -8,7 +8,7 @@ import type { FileTree } from '../types'
 declare const setTimeout: (done: () => void, ms: number) => void
 type Kit = Parameters<TestBody>[0]
 type On = Parameters<TestBody>[1]
-const empty: FileTree = { root: '/p', open: [], auto: {}, glow: {}, top: 0, showFiles: true, tab: '', query: '', cursor: '' }
+const empty: FileTree = { root: '/p', open: [], glow: {}, top: 0, showFiles: true, tab: '', query: '', cursor: '' }
 const dir = (name: string): Entry => ({ name, kind: 'dir', mtimeMs: 0, isLink: false })
 const file = (name: string, mtimeMs = 1): Entry => ({ name, kind: 'file', mtimeMs, isLink: false })
 
@@ -95,33 +95,28 @@ test('the tree shows folders first, names as people sort them, what open folders
   expect(cut('a 漢字.txt', 3)).toEqual({ text: 'a ', cells: 2 })
 })
 
-test('a touch glows, opens the folders around it, and both end on time', () => {
+test('a touch glows and ends on time; it opens no folder', () => {
   const t = touch({ ...empty, open: ['/p/src'] }, ['/p/src/lib/sum.ts'], 'write', 1000)
   expect(t.glow).toEqual({ '/p/src/lib/sum.ts': { tone: 'write', until: 1000 + GLOW_MS } })
-  // The person's open folder stays theirs; only the one opened for the touch closes by itself.
-  expect(t.open).toEqual(['/p/src', '/p/src/lib'])
-  expect(t.auto).toEqual({ '/p/src/lib': 1000 + CLOSE_MS })
+  expect(t.open).toEqual(['/p/src'])
   expect(settle(t, 1000 + GLOW_MS - 1)).toBe(t)
-  const lit = settle(t, 1000 + GLOW_MS)
-  expect(lit.glow).toEqual({})
-  expect(lit.open).toEqual(['/p/src', '/p/src/lib'])
-  expect(settle(lit, 1000 + CLOSE_MS).open).toEqual(['/p/src'])
+  expect(settle(t, 1000 + GLOW_MS).glow).toEqual({})
   // Outside the tree, or with no tree shown, nothing changes.
   expect(touch(t, ['/elsewhere/a.ts', '/p'], 'read', 2000)).toBe(t)
   expect(touch({ ...empty, root: '' }, ['/p/a.ts'], 'read', 2000).glow).toEqual({})
+  // A click on a folder opens or closes it.
+  expect(press(t, '/p/src', true).open).toEqual([])
+  expect(press(empty, '/p/src', true).open).toEqual(['/p/src'])
 })
 
-test('a later touch keeps its folder open longer, and a click makes a folder the person\'s', () => {
-  const first = touch(empty, ['/p/notes/1.txt'], 'read', 0)
-  const again = touch(first, ['/p/notes/2.txt'], 'read', 4000)
-  expect(again.auto).toEqual({ '/p/notes': 4000 + CLOSE_MS })
-  expect(settle(again, CLOSE_MS).open).toEqual(['/p/notes'])
-  // Clicking a file inside it keeps the folder open; clicking a folder opens or closes it.
-  const kept = press(again, '/p/notes/2.txt', false)
-  expect(kept.auto).toEqual({})
-  expect(settle(kept, 99_999).open).toEqual(['/p/notes'])
-  expect(press(kept, '/p/notes', true).open).toEqual([])
-  expect(press(empty, '/p/src', true).open).toEqual(['/p/src'])
+test('a glowing file inside a closed folder lights the nearest folder shown, orange over purple', () => {
+  const listed: Listings = new Map([['/p', [dir('docs'), dir('src'), file('a.md')]], ['/p/src', [dir('lib'), file('x.ts')]]])
+  const rows = rowsOf('/p', listed, ['/p/src'])
+  const lit = (tone: 'read' | 'write') => ({ tone, until: 1 })
+  const glow = { '/p/docs/report/notes.txt': lit('read'), '/p/src/lib/a.ts': lit('read'), '/p/src/lib/b.ts': lit('write'), '/p/src/x.ts': lit('read'), '/p/a.md': lit('write') }
+  expect(Object.fromEntries(glowsOf(rows, glow, '/p'))).toEqual({ '/p/docs': 'read', '/p/src/lib': 'write', '/p/src/x.ts': 'read', '/p/a.md': 'write' })
+  // A file not listed in an open folder lights nothing: only a closed folder stands in for what it holds.
+  expect(glowsOf(rows, { '/p/src/gone.ts': lit('write') }, '/p').size).toBe(0)
 })
 
 test('Windows paths match in either slash and any case, from the drive down', () => {
@@ -132,10 +127,11 @@ test('Windows paths match in either slash and any case, from the drive down', ()
   expect(join('C:/', 'a')).toBe('C:/a')
   expect(ancestorsOf('C:\\Users\\Me\\proj\\src\\lib\\a.ts', 'c:/users/me/proj')).toEqual(['c:/users/me/proj/src/lib', 'c:/users/me/proj/src'])
   expect(ancestorsOf('C:/a.ts', 'C:/')).toEqual([])
-  // Claude names a file in its own case: the row the tree drew glows, and its folder opens.
+  // Claude names a file in its own case: the row the tree drew glows, or the closed folder holding it.
   const t = touch({ ...empty, root: 'C:/Users/Me/proj' }, ['c:/USERS/me/proj/Src/A.ts'], 'read', 0)
-  const rows = rowsOf('C:/Users/Me/proj', new Map([['c:/users/me/proj', [dir('Src')]], ['c:/users/me/proj/src', [file('A.ts')]]]), t.open)
-  expect(rows.map(r => [r.path, r.isOpen, norm(r.path) in t.glow])).toEqual([['C:/Users/Me/proj/Src', true, false], ['C:/Users/Me/proj/Src/A.ts', false, true]])
+  const listed = new Map([['c:/users/me/proj', [dir('Src')]], ['c:/users/me/proj/src', [file('A.ts')]]])
+  expect([...glowsOf(rowsOf('C:/Users/Me/proj', listed, []), t.glow, 'C:/Users/Me/proj')]).toEqual([['c:/users/me/proj/src', 'read']])
+  expect([...glowsOf(rowsOf('C:/Users/Me/proj', listed, ['C:/Users/Me/proj/Src']), t.glow, 'C:/Users/Me/proj')]).toEqual([['c:/users/me/proj/src/a.ts', 'read']])
   expect(parseStatus(' M src/A.ts\0', 'C:/Users/Me/proj', '')).toEqual(new Map([['c:/users/me/proj/src/a.ts', 'M'], ['c:/users/me/proj/src', '•']]))
 })
 
@@ -303,6 +299,18 @@ test('a file a shell command made glows orange; one it left alone does not', asy
   said({ role: 'user', toolUses: [], toolResults: [{ tool_use_id: 't1', text: '' }] })
   await clock.advance(1000)
   expect(Object.keys(d.state.tree().glow)).toEqual(['/p/made.ts'])
+})
+
+test('a file Claude reads in a closed folder lights that folder, which stays closed', async ($, on) => {
+  const { said } = transcript(on)
+  const d = await openTree($, on, { '/p/docs/report/notes.txt': 1, '/p/a.md': 1 })
+  const ui = await mountPane($)
+  const clock = await startSession($, d)
+  said({ role: 'assistant', toolUses: [{ tool_use_id: 't1', tool: 'Read', input: { file_path: '/p/docs/report/notes.txt' }, text: 'x' }] })
+  await clock.advance(1000)
+  expect(d.state.tree().open).toEqual([])
+  expect((await treeProps(ui)).rows).toEqual([{ text: '▸ docs', tone: 'read' }, { text: '  a.md' }])
+  await ui.unmount()
 })
 
 test('a glowing row out of view brings the tree to it', async ($, on) => {
