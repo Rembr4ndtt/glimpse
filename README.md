@@ -183,7 +183,7 @@ Run `/config` and set glimpse's **Palette**:
 ## What it reads and runs
 
 - **Nothing is sent over the network.**
-- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line goes with a message each time it comes from somewhere else than the last one: from the Claude app or claude.ai, Claude sends files with SendUserFile; typed at the terminal, it shows them as the note says. You can read both in [`register.tsx`](hooks/register.tsx) (`showing`, `FROM_APP`, `FROM_TERMINAL`) and turn them off in `/config`.
+- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line goes with a message each time it comes from somewhere else than the last one: from the Claude app or claude.ai, Claude sends pictures, videos and PDFs with SendUserFile; typed at the terminal, it shows them as the note says. You can read both in [`register.tsx`](hooks/register.tsx) (`showing`, `FROM_APP`, `FROM_TERMINAL`) and turn them off in `/config`.
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, glimpse reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
 - **Claude Code's settings file:** once per session, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.

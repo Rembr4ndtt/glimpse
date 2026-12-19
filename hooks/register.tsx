@@ -1371,9 +1371,11 @@ The person reads your replies in a terminal that opens local files. A file you r
 
 Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
 // Under Remote Control, one line each time a message comes from elsewhere than the last: a session note is fixed at its
-// first render, and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352).
-export const FROM_APP = 'This message came from the Claude app or claude.ai: send any file they should see with SendUserFile, not as a path picture.'
-export const FROM_TERMINAL = 'This message was typed at the terminal: show files as the Showing files note says, not with SendUserFile.'
+// first render, and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352). On claude.ai a
+// path picture is only a link, while a link to a file opens it beside the chat (2.1.353); told only of SendUserFile, Claude
+// refused to give links at all. Each line holds until the next: a message with none made Claude tell the person so.
+export const FROM_APP = 'From this message on, the person writes from the Claude app or claude.ai, until a line says otherwise. There a path picture shows only as a link: send pictures, videos and PDFs they should see with SendUserFile. A [name](/full/path) link to any other file opens there as it is.'
+export const FROM_TERMINAL = 'From this message on, the person types at the terminal, until a line says otherwise: show files as the Showing files note says, not with SendUserFile.'
 let lastFrom: 'composer' | 'bridge' | undefined
 
 export const register: Register = (on, options) => {
