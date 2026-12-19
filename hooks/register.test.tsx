@@ -504,7 +504,7 @@ test('under Remote Control each change of where a message came from gets one lin
   expect(await send('bridge')).toEqual([])
 })
 
-test('files Claude sends with SendUserFile are drawn under its row, a picture in place and a Markdown file as a name that opens the preview', async ($, on) => {
+test('files Claude sends with SendUserFile take the place of Claude Code\'s list: a picture, then each name with its size', async ($, on) => {
   const opened: string[] = []
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('session.cwd', () => ({ value: '/w' }) as never)
@@ -515,21 +515,29 @@ test('files Claude sends with SendUserFile are drawn under its row, a picture in
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
   on('fs.exists', (_, e) => ({ value: !(e as { path: string }).path.includes('gone') }) as never)
   on('fs.read', () => ({ value: { base64: '' } }) as never)
-  // Claude Code's own row, kept above what glimpse adds.
+  // Claude Code's own list of what it sent.
   on('ui.render', { component: 'ToolResult' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own row</Text> })
-  const mount = (paths: unknown[], extra = {}) => $.ui.mount({
+  const mount = (files: [unknown, number][], extra = {}) => $.ui.mount({
     plugin: 'glimpse', component: 'ToolResult', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
-    props: { tool_use_id: 't1', tool: 'SendUserFile', output: { attachments: paths.map(path => ({ path, size: 1, isImage: false })) }, isErrored: false, ...extra },
+    props: { tool_use_id: 't1', tool: 'SendUserFile', output: { attachments: files.map(([path, size]) => ({ path, size, isImage: false })) }, isErrored: false, ...extra },
   } as never)
-  const ui = await mount(['/w/shot.png', 'notes.md', '/w/gone.png', '-rf', 7])
-  expect((await ui.find({ type: 'Text', text: 'own row' }))?.text).toBe('own row')
+  const ui = await mount([['/w/shot.png', 870], ['notes.md', 12_500]])
+  expect(await ui.find({ type: 'Text', text: 'own row' })).toBeUndefined()
   expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
   expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/notes.md'])
+  expect((await ui.findAll({ type: 'Text', text: /bytes|KB/ })).map(t => t.text.trim())).toEqual(['(870 bytes)', '(12.2KB)'])
   await ui.press({ key: 'name-0' })
   expect(opened).toEqual(['preview'])
   await ui.unmount()
+  // One file it can't find, or a name that is no path, and Claude Code's list stays, whole.
+  for (const files of [[['/w/shot.png', 1], ['/w/gone.png', 1]], [['/w/shot.png', 1], [7, 1]]] as [unknown, number][][]) {
+    const kept = await mount(files)
+    expect((await kept.find({ type: 'Text', text: 'own row' }))?.text).toBe('own row')
+    expect(await kept.find({ type: 'Image' })).toBeUndefined()
+    await kept.unmount()
+  }
   // A call that failed keeps Claude Code's row alone.
-  const failed = await mount(['/w/shot.png'], { isErrored: true })
+  const failed = await mount([['/w/shot.png', 1]], { isErrored: true })
   expect(await failed.find({ type: 'Image' })).toBeUndefined()
   await failed.unmount()
 })
