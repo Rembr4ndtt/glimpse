@@ -504,6 +504,36 @@ test('under Remote Control each change of where a message came from gets one lin
   expect(await send('bridge')).toEqual([])
 })
 
+test('files Claude sends with SendUserFile are drawn under its row, a picture in place and a Markdown file as a name that opens the preview', async ($, on) => {
+  const opened: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('session.cwd', () => ({ value: '/w' }) as never)
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('ui.open', (_, e) => { opened.push((e as { id: string }).id); return { value: undefined } as never })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.exists', (_, e) => ({ value: !(e as { path: string }).path.includes('gone') }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  // Claude Code's own row, kept above what glimpse adds.
+  on('ui.render', { component: 'ToolUse' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own row</Text> })
+  const mount = (files: unknown, extra = {}) => $.ui.mount({
+    plugin: 'glimpse', component: 'ToolUse', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
+    props: { tool_use_id: 't1', tool: 'SendUserFile', input: { files }, isRunning: false, isErrored: false, isInterrupted: false, ...extra },
+  } as never)
+  const ui = await mount(['/w/shot.png', 'notes.md', '/w/gone.png', '-rf'])
+  expect((await ui.find({ type: 'Text', text: 'own row' }))?.text).toBe('own row')
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
+  expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/notes.md'])
+  await ui.press({ key: 'name-0' })
+  expect(opened).toEqual(['preview'])
+  await ui.unmount()
+  // While it runs, or when it failed, Claude Code's row stands alone.
+  const running = await mount(['/w/shot.png'], { isRunning: true })
+  expect(await running.find({ type: 'Image' })).toBeUndefined()
+  await running.unmount()
+})
+
 test('with Claude Code\'s thumbnails turned off, its settings file is not read for their flag', async ($, on) => {
   const greps: string[][] = []
   let setting = ''
