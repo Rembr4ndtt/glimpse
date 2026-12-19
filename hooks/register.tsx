@@ -1191,6 +1191,18 @@ const isMedia = (path: string) => PICTURE.test(path) || VIDEO.test(path) || AUDI
 export const pressable = (text: string, hasPictures: boolean) =>
   [...text.matchAll(/\]\((file:\/\/[^)\s]+)\)/g)].map(m => m[1]!).filter(href => MARKDOWN.test(toPath(href)) || MERMAID.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
 
+// The files of a SendUserFile call as a reply would show them: pictures, video and audio in place, the rest as links. They
+// come from the model: only whole paths of files that exist are kept, a relative one taken from the session's folder.
+async function sentText($: EngineInterface, files: unknown[]) {
+  const named = files.filter((f): f is string => typeof f === 'string')
+  const isAbsolute = (f: string) => /^(\/|[A-Za-z]:[\\/])/.test(f)
+  const cwd = named.some(f => !isAbsolute(f)) ? await $.session.cwd().catch(() => '') : ''
+  const paths = named.flatMap(f => (isAbsolute(f) ? [slashed(f)] : cwd ? [slashed(`${cwd}/${f}`)] : [])).filter(isWhole)
+  const real = (await Promise.all(paths.map(async f => ((await $.fs.exists(f).catch(() => false)) ? f : '')))).filter(Boolean)
+  const target = (f: string) => `file://${f.startsWith('/') ? '' : '/'}${encodeURI(f).replace(/\(/g, '%28').replace(/\)/g, '%29')}`
+  return real.map(f => `${PICTURE.test(f) || VIDEO.test(f) || AUDIO.test(f) ? '!' : ''}[${f.split('/').pop()!.replace(/[[\]]/g, '')}](${target(f)})`).join('\n\n')
+}
+
 // A reply with pictures, audio or links to local files; undefined leaves it to Claude Code.
 async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>) {
   const hasPictures = await hasDrawing($)
@@ -1536,17 +1548,33 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AssistantMessage', props: { text: PICTURES } }, async ($, e, next) => {
     // A phone or desktop attached to the session draws its own rows.
     if (e.surface !== 'terminal') return next(e)
-    // A drawing with the same rows on screen is not a scroll: a picture has arrived.
-    const rows = e.props.onScreen ? `${e.props.onScreen.first}-${e.props.onScreen.last}` : ''
-    if (rows !== (onScreen.get(e.requestId) ?? '')) movedAt = Date.now()
-    if (rows) onScreen.set(e.requestId, rows)
-    else {
-      onScreen.delete(e.requestId)
-      shown.delete(e.requestId)
-    }
+    track(e.requestId, e.props.onScreen)
     return (await drawReply($, e)) || next(e)
   })
-  // Nothing says the transcript scrolls, but the rows at the screen's edges report what of them shows: any change is a scroll.
+  // Where Claude Code draws no thumbnails, the files of a SendUserFile call get none: they are drawn under its list of
+  // them as a reply's would be (CLAUDE_CODE_IMAGE_THUMBNAILS=0 measured on 2.1.353).
+  on('ui.render', { component: 'ToolResult', props: { tool: 'SendUserFile' } }, async ($, e, next) => {
+    const row = await next(e)
+    if (e.surface !== 'terminal' || e.props.isErrored || drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE)) return row
+    const sent = (e.props.output as { attachments?: { path?: unknown }[] } | undefined)?.attachments
+    const text = await sentText($, Array.isArray(sent) ? sent.map(a => a?.path) : [])
+    if (!text) return row
+    track(e.requestId, e.props.onScreen)
+    const files = await drawReply($, { ...e, props: { ...e.props, text, isFirstOfReply: false } } as never)
+    const { Box } = $.ui.resolve(e)
+    return files ? <Box flexDirection="column">{row}{files}</Box> : row
+  })
+  // A drawing with the same rows on screen is not a scroll: a picture has arrived.
+function track(id: string, at?: { first: number; last: number } | null) {
+  const rows = at ? `${at.first}-${at.last}` : ''
+  if (rows !== (onScreen.get(id) ?? '')) movedAt = Date.now()
+  if (rows) onScreen.set(id, rows)
+  else {
+    onScreen.delete(id)
+    shown.delete(id)
+  }
+}
+// Nothing says the transcript scrolls, but the rows at the screen's edges report what of them shows: any change is a scroll.
   on('ui.render', { component: ['AssistantMessage', 'UserMessage', 'ToolUse'], props: { onScreen: {} } }, ($, e, next) => {
     if (e.surface === 'terminal') movedAt = Date.now()
     return next(e)
