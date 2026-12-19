@@ -767,6 +767,16 @@ async function toggleAudio($: EngineInterface, path: string) {
 // those of a plain Ubuntu have neither, but ❐.
 const copyIcon = async ($: EngineInterface) => ({ macos: '\u{F018F}', linux: '❐' } as Record<string, string>)[await platform($)] ?? '⧉'
 
+// Ask for the widest dock, about half the screen: the engine caps it at 45% of the terminal.
+const openPane = ($: EngineInterface) => $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
+// Whether the preview held the keys when it was last drawn. A click on a button in a reply hands them to the prompt before
+// the press runs, and the pane is drawn again only after it: so a press that finds this true gives them back.
+let isPaneFocused = false
+const keepKeys = ($: EngineInterface, run: () => unknown) => async () => {
+  if (isPaneFocused && (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced && !p.isFocused)) await openPane($)
+  await run()
+}
+
 // Opens a file in the preview pane: a new tab, or the one that holds it already.
 async function openPreview($: EngineInterface, path: string) {
   if (!isWhole(path)) return
@@ -775,8 +785,7 @@ async function openPreview($: EngineInterface, path: string) {
     return at >= 0 ? { ...p, active: at } : { ...p, tabs: [...p.tabs, path], active: p.tabs.length }
   })
   await update($, pdfPageAt, () => 1)
-  // Ask for the widest dock, about half the screen: the engine caps it at 45% of the terminal.
-  await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
+  await openPane($)
 }
 
 // A ```mermaid fence drawn in box-drawing lines by beautiful-mermaid; '' where it can't be drawn whole.
@@ -924,11 +933,11 @@ function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolv
         </Box>
         {/* A space each side pads the box the pointer highlights, and gives the wide glyph its second cell. */}
         <Box marginTop={2} marginLeft={-2} flexShrink={0} width={3}>
-          <Button key={key} plain label="copy" onPress={async () => {
+          <Button key={key} plain label="copy" onPress={keepKeys($, async () => {
             const { isCopied } = await $.ui.copy({ text: source, surface })
             if (!isCopied) return $.ui.toast('Copy failed')
             await tick($, id)
-          }}>
+          })}>
             {isDone ? <Text color={C.done}> ✓ </Text> : <Text dimColor>{` ${icon} `}</Text>}
           </Button>
         </Box>
@@ -1270,7 +1279,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       return (
         <Box borderStyle="round" borderColor={C.frame} paddingX={1} flexDirection="column" width={card}>
           <Box key={`audio-${i}-row`} flexDirection="row">
-            <Button key={`audio-${i}`} plain onPress={() => toggleAudio($, p.path)}>
+            <Button key={`audio-${i}`} plain onPress={keepKeys($, () => toggleAudio($, p.path))}>
               <Text color={isPlaying ? C.done : C.link}>{isPlaying ? ' ■ Stop ' : ' ▶ Play '}</Text>
             </Button>
             <Text> {p.alt || p.path.split('/').pop()}</Text>
@@ -1288,7 +1297,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
         <Box flexDirection="column">
           {drawn(picture, columns, rows, p.alt || p.path, i)}
           <Box key={`play-${i}-row`} marginLeft={-1} flexDirection="row">
-            <Button key={`play-${i}`} plain onPress={async () => { await openFile($, p.path) }}>
+            <Button key={`play-${i}`} plain onPress={keepKeys($, () => openFile($, p.path))}>
               <Text color={C.link}> ▶ Open </Text>
             </Button>
             {name(p.path, p.path.split('/').pop()!, i)}
@@ -1304,7 +1313,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       <Box flexDirection="column" marginRight={1}>
         <Box borderStyle="single" borderColor={C.frame} width={columns + 2}>
           <Box marginLeft={-1}>
-            <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={() => update($, enlarged, v => (v === id ? '' : id))}>
+            <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={keepKeys($, () => update($, enlarged, v => (v === id ? '' : id)))}>
               {drawn(picture, columns, rows, p.alt || p.path, i)}
             </Button>
           </Box>
@@ -1539,6 +1548,7 @@ export const register: Register = (on, options) => {
 
   // The preview pane: tabs, an info line, the picture, and Codex's keys.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    isPaneFocused = e.props.isFocused
     const ui = $.ui.resolve(e)
     const { Box, Text, Button, Image } = ui
     const p: Preview = await read($, preview)
