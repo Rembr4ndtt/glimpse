@@ -459,10 +459,10 @@ test('the cursor on a closed folder Claude worked in lists its files under the t
   // Open, then closed again: the cursor stays on it.
   await click(ui, 0)
   await click(ui, 0)
-  expect(await ui.find({ key: 'activity-head' })).toMatchObject({ text: ' docs/ · touched by Claude' })
+  expect((await ui.find({ type: 'Text', text: /touched by Claude/ }))?.text).toBe(' docs/ · touched by Claude')
   const listed = await Promise.all([0, 1, 2, 3, 4].map(async i => (await ui.find({ key: `activity-${i}` }))?.text.replace(/ +/g, ' ')))
   expect(listed).toEqual([' 1 report/…/notes.txt read', ' 2 a.md changed', ' 3 f.md read', ' 4 e.md changed', ' 5 d.md read'])
-  expect((await ui.find({ key: 'activity-more' }))?.text).toMatch(/^ +\+2 more$/)
+  expect((await ui.find({ type: 'Text', text: /more$/ }))?.text).toBe('   +2 more')
   // The rows it takes come off the tree.
   expect(await height()).toBe(21)
   await ui.press({ key: 'activity-0' })
@@ -471,7 +471,7 @@ test('the cursor on a closed folder Claude worked in lists its files under the t
   expect(d.state.tree()).toMatchObject({ cursor: path, open: ['/p/docs/report/2026', '/p/docs/report', '/p/docs'] })
   const rows = (await treeProps(ui)).rows
   expect(rows.find(r => r.isCursor)?.text).toBe('        notes.txt')
-  expect(await ui.find({ key: 'activity-head' })).toBeUndefined()
+  expect(await ui.find({ type: 'Text', text: /touched by Claude/ })).toBeUndefined()
   expect(await height()).toBe(29)
   await ui.unmount()
 })
