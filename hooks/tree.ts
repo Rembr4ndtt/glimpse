@@ -114,6 +114,32 @@ export function press(t: FileTree, path: string, isDir: boolean): FileTree {
   return { ...t, auto, open: open.includes(p) ? open.filter(d => d !== p) : [...open, p] }
 }
 
+// A key while the tree has the keys, over the rows it shows in a view of `view` rows: arrows and j/k move the cursor,
+// enter opens a file or opens and closes a folder, l opens and h closes (or goes up to the folder). The tree after it,
+// the folder to list before it opens, and the file to show; undefined for a key that isn't the tree's.
+export function keyed(t: FileTree, shown: Row[], key: string, view: number): { tree: FileTree; list?: string; open?: string } | undefined {
+  const rows = shown.filter(r => !r.isNote)
+  const at = rows.findIndex(r => norm(r.path) === norm(t.cursor))
+  const go = (to: number) => {
+    const top = Math.min(t.top, Math.max(0, rows.length - view))
+    return { tree: { ...t, cursor: rows[to]!.path, top: to < top ? to : to >= top + view ? to - view + 1 : top } }
+  }
+  const by = ({ up: -1, k: -1, down: 1, j: 1 } as Record<string, number>)[key]
+  if (by) return rows.length ? go(at < 0 ? 0 : Math.min(Math.max(0, at + by), rows.length - 1)) : undefined
+  const row = rows[at]
+  if (!row || !['return', 'l', 'right', 'h', 'left'].includes(key)) return undefined
+  const isOpening = key === 'return' || key === 'l' || key === 'right'
+  if (!row.isDir) {
+    if (isOpening) return { tree: press(t, row.path, false), open: row.path }
+    const up = rows.findIndex(r => norm(r.path) === norm(dirname(row.path)))
+    return up >= 0 ? go(up) : { tree: t }
+  }
+  if (isOpening) return row.isOpen && key !== 'return' ? { tree: t } : { tree: press(t, row.path, true), ...(row.isOpen ? {} : { list: row.path }) }
+  if (row.isOpen) return { tree: press(t, row.path, true) }
+  const up = rows.findIndex(r => norm(r.path) === norm(dirname(row.path)))
+  return up >= 0 ? go(up) : { tree: t }
+}
+
 // The first row shown, moved so the row at `at` is in a view of `view` rows: a third of the way down, as little as needed.
 export function revealed(top: number, at: number, view: number) {
   if (at < 0 || view <= 0 || (at >= top && at < top + view)) return top
@@ -178,14 +204,12 @@ export function matches(paths: string[], query: string) {
   return hits.sort((a, b) => rank(a) - rank(b) || a.length - b.length || collator.compare(a, b)).slice(0, FOUND_MAX)
 }
 
-// What a listing gained or changed between two looks: new names, and files whose time moved to `since` or later.
+// What a listing gained or changed between two looks: new names, and files whose time is `since` or later. The time
+// alone counts, since the once-a-second look may have listed the folder again while the command ran.
 export function changedIn(dir: string, before: Entry[] | null | undefined, after: Entry[] | null, since: number) {
   if (!before || !after) return []
-  const was = new Map(before.map(e => [e.name, e]))
-  return after.filter(e => {
-    const old = was.get(e.name)
-    return !old || (e.kind === 'file' && e.mtimeMs !== old.mtimeMs && e.mtimeMs >= since)
-  }).map(e => join(dir, e.name))
+  const was = new Set(before.map(e => e.name))
+  return after.filter(e => !was.has(e.name) || (e.kind === 'file' && e.mtimeMs >= since)).map(e => join(dir, e.name))
 }
 
 const sameEntries = (a: Entry[] | null | undefined, b: Entry[] | null) =>

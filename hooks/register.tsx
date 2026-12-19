@@ -2,7 +2,7 @@ import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
 import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
-import { ancestorsOf, basename, changedIn, dirname, forgetListings, gitStatus, indexOf, INDEX_MAX, inside, listDir, listings, matches, norm, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row } from './tree'
+import { ancestorsOf, basename, changedIn, dirname, forgetListings, gitStatus, indexOf, INDEX_MAX, inside, keyed, listDir, listings, matches, norm, press, printable, revealed, rowsOf, settle, shownDirs, staleDirs, statusOf, touch, type Row } from './tree'
 import type { TreeProps, TreeRow } from './tree-rows'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
@@ -36,7 +36,7 @@ const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
 // The pictures in the prompt draft, by their [Image #n] token, shown above the prompt as Codex does.
 const pasted = atom({ plugin: 'glimpse', key: 'pasted' } as const, [] as Pasted[])
 // The file tree /tree shows left of the preview, in the same pane.
-const fileTree = atom({ plugin: 'glimpse', key: 'tree' } as const, { root: '', open: [], auto: {}, glow: {}, top: 0, showFiles: true, tab: '', query: '' } as FileTree, { shape: 'tree-2' })
+const fileTree = atom({ plugin: 'glimpse', key: 'tree' } as const, { root: '', open: [], auto: {}, glow: {}, top: 0, showFiles: true, tab: '', query: '', cursor: '' } as FileTree, { shape: 'tree-3' })
 // Counts changes to what the tree's listings and git's letters show, which live outside the state: a drawing reads it.
 const treeSeen = atom({ plugin: 'glimpse', key: 'treeSeen' } as const, 0)
 // The glow runs along a touched name; false makes it a still color.
@@ -445,12 +445,10 @@ type Job =
   | { kind: 'show'; id: string; paths: string[]; budget: number }
   | { kind: 'warm' }
   | { kind: 'swap'; id: string; pictures: (Picture | undefined)[] }
-  | { kind: 'touch'; path: string; tone: Tone }
   | { kind: 'list'; dirs: string[] }
-  | { kind: 'shell'; since: number }
   | { kind: 'search'; query: string }
   | { kind: 'git' }
-type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void; touch: void; list: void; shell: void; search: void; git: void }
+type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void; list: void; search: void; git: void }
 const jobs: { job: Job; done: (value: never) => void; fail: (why: unknown) => void }[] = []
 let wake: (() => void) | undefined
 function ask<K extends Job['kind']>($: EngineInterface, job: Job & { kind: K }): Promise<Results[K]> {
@@ -467,9 +465,7 @@ function work($: EngineInterface, job: Job): Promise<unknown> {
   if (job.kind === 'warm') return warm($)
   if (job.kind === 'swap') return swapIn($, job.id, job.pictures)
   if (job.kind === 'settle') return settlePane($)
-  if (job.kind === 'touch') return touched($, job.path, job.tone)
   if (job.kind === 'list') return listSome($, job.dirs)
-  if (job.kind === 'shell') return shellDone($, job.since)
   if (job.kind === 'search') return searchFor($, job.query)
   if (job.kind === 'git') return gitDone($)
   return showPictures($, job.id, job.paths, job.budget)
@@ -793,6 +789,8 @@ let index: { root: string; made: Promise<{ paths: string[]; isCut: boolean }> } 
 let found: { query: string; paths: string[]; isCut: boolean } | undefined
 // The rows the tree drew last, under the number of that drawing: a press names a row of it.
 let drawn: { gen: number; rows: Row[] } = { gen: 0, rows: [] }
+// Every row that drawing could show, scrolled or not: what the keys move through.
+let shownRows: Row[] = []
 // The rows the tree shows, and when the person last scrolled it: a glow scrolls the tree only after a quiet while.
 let treeView = 0
 let scrolledAt = 0
@@ -877,6 +875,49 @@ async function shellDone($: EngineInterface, since: number) {
   if (isChanged || changed.length) index = undefined
   if (isChanged) await redraw($)
   if (changed.length) await glowAt($, changed.slice(0, 20), 'write')
+}
+
+// Claude's file work, read off the transcript once a second while the tree is shown, so no hook sits on a tool call and a
+// call costs nothing, tree open or not. A Read glows purple and an Edit or Write orange once answered; an answered shell
+// command compares the folders from when it was first seen. `readTo` is the last row read, `calls` those still running.
+const FILE_TOOLS = /^(Read|Edit|Write|NotebookEdit)$/
+const SHELL_TOOLS = /^(Bash|PowerShell)$/
+let readTo: string | undefined
+let lookedAt = 0
+const calls = new Map<string, { tool: string; input: Record<string, unknown>; since: number }>()
+async function startFollowing($: EngineInterface) {
+  calls.clear()
+  lookedAt = Date.now()
+  const last = await $.session.messages({ last: 1 }).catch(() => undefined)
+  readTo = last && !('deny' in last) ? last.at(-1)?.uuid : undefined
+}
+async function followClaude($: EngineInterface) {
+  if (!readTo) return startFollowing($)
+  const rows = await $.session.messages({ after: readTo })
+  // The row read last is gone (a /clear, a compaction): read on from the newest.
+  if ('deny' in rows) return startFollowing($)
+  const since = lookedAt
+  lookedAt = Date.now()
+  readTo = rows.at(-1)?.uuid ?? readTo
+  const done: { tool: string; input: Record<string, unknown>; since: number }[] = []
+  for (const row of rows) {
+    for (const use of row.toolUses) {
+      if (!FILE_TOOLS.test(use.tool) && !SHELL_TOOLS.test(use.tool)) continue
+      if (use.text === undefined) calls.set(use.tool_use_id, { tool: use.tool, input: use.input, since })
+      else if (!use.isError) done.push({ tool: use.tool, input: use.input, since })
+    }
+    for (const result of row.toolResults ?? []) {
+      const call = calls.get(result.tool_use_id)
+      calls.delete(result.tool_use_id)
+      if (call && !result.isError) done.push(call)
+    }
+  }
+  const shells = done.filter(c => SHELL_TOOLS.test(c.tool))
+  if (shells.length) await shellDone($, Math.min(...shells.map(c => c.since)))
+  for (const c of done) {
+    const path = c.input.file_path ?? c.input.notebook_path
+    if (FILE_TOOLS.test(c.tool) && typeof path === 'string') await touched($, slashed(path), c.tool === 'Read' ? 'read' : 'write')
+  }
 }
 
 // Once a second while the tree is shown: folders whose own time moved are listed again (a file made, removed or renamed,
@@ -1051,6 +1092,32 @@ txt typescript v vala vb vbnet vbs vbscript vbscript-html verilog vhdl vim wasm 
 xhtml xjb xl xls xlsx xml xpath xq xqm xquery xsd xsl yaml yml zep zephir zone zsh
 `.split(/\s+/))
 
+// What a click or a key does: a folder is listed before it opens, then the tree takes what the press changed, then a
+// file is shown. Glows and folders opened for a touch may have moved meanwhile, so they are left as they are.
+async function act($: EngineInterface, done: { tree: FileTree; list?: string; open?: string }) {
+  if (done.list) await listSome($, [done.list])
+  const { open, auto, cursor, top, showFiles } = done.tree
+  await update($, fileTree, q => ({ ...q, open, auto, cursor, top, showFiles }))
+  if (done.open) await openPreview($, done.open, 'tree')
+}
+
+// What the tree kept is let go when it closes: with the pane, or by q.
+async function forgetTree($: EngineInterface) {
+  await update($, fileTree, t => ({ ...t, root: '', query: '' }))
+  forgetListings()
+  git = undefined
+  index = undefined
+  found = undefined
+  isSearching = false
+  readTo = undefined
+  calls.clear()
+}
+// q: the tree goes and the file it showed stays; with no file shown the pane closes.
+async function closeTree($: EngineInterface) {
+  await forgetTree($)
+  if (!(await read($, preview)).tabs.length) await $.ui.close({ id: PANE })
+}
+
 // The tree as last drawn: its columns (0 when not shown) and the last row its first shown row may be.
 let treeCols = 0
 let treeEnd = 0
@@ -1075,6 +1142,7 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
   const rows: Row[] = !t.query ? rowsOf(t.root, listings, t.open)
     : isFound ? found!.paths.map(path => ({ path, name: basename(path), depth: 0, isDir: false, isOpen: false })) : []
   treeEnd = Math.max(0, rows.length - treeView)
+  shownRows = rows
   const top = Math.min(t.top, treeEnd)
   drawn = { gen: drawn.gen + 1, rows: rows.slice(top, top + treeView) }
   // Deep folders indent no further than leaves a name room.
@@ -1092,6 +1160,8 @@ async function treeSide($: EngineInterface, e: RenderInputOf<'Pane', 'terminal'>
         text: r.isNote ? `${'  '.repeat(Math.min(r.depth, indent))}  ${r.name}` : `${'  '.repeat(Math.min(r.depth, indent))}${r.isDir ? (r.isOpen ? '▾ ' : '▸ ') : '  '}${printable(r.name).slice(0, 200)}`,
         ...(glow ? { tone: glow.tone } : {}),
         ...(shown && norm(r.path) === norm(shown) ? { isShown: true as const } : {}),
+        // The keys act only while the pane holds them, so the cursor shows only then.
+        ...(e.props.isFocused && t.cursor && !r.isNote && norm(r.path) === norm(t.cursor) ? { isCursor: true as const } : {}),
         ...(r.isNote || mark === 'I' ? { isDim: true as const } : {}),
         ...(mark && mark !== 'I' ? { mark } : {}),
         ...(t.query && at(r.path) ? { note: printable(at(r.path)).slice(0, 200) } : {}),
@@ -1680,7 +1750,10 @@ export const register: Register = (on, options) => {
     $.clock.every(1000, async () => {
       const t = await read($, fileTree)
       if (settle(t, Date.now()) !== t) await update($, fileTree, q => settle(q, Date.now()))
-      if (t.root) await watchTree($, t).catch(() => undefined)
+      if (t.root) {
+        await followClaude($).catch(() => undefined)
+        await watchTree($, t).catch(() => undefined)
+      }
       const p = await read($, preview)
       const path = p.tabs[p.active]
       if (!path || !(await $.fs.exists(path))) return
@@ -1733,7 +1806,8 @@ export const register: Register = (on, options) => {
     const t = await read($, fileTree)
     const open = t.open.filter(d => inside(root, d) && !(norm(d) in t.auto))
     await listSome($, shownDirs({ ...t, root, open }))
-    await update($, fileTree, q => ({ ...q, root, open, auto: {}, glow: {}, top: 0, showFiles: true, query: '' }))
+    await update($, fileTree, q => ({ ...q, root, open, auto: {}, glow: {}, top: 0, showFiles: true, query: '', cursor: '' }))
+    await startFollowing($).catch(() => undefined)
     void ask($, { kind: 'git' }).catch(() => undefined)
     await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
     return { text: `Files: ${root}` }
@@ -1747,9 +1821,27 @@ export const register: Register = (on, options) => {
     const row = typeof at === 'number' && gen === drawn.gen ? drawn.rows[at] : undefined
     const t = await read($, fileTree)
     if (!row || row.isNote || !isTreeChange(t.root, row.path) || !isWhole(row.path)) return {}
-    if (row.isDir && !row.isOpen) await listSome($, [row.path])
-    await update($, fileTree, q => press(q, row.path, row.isDir))
-    if (!row.isDir) await openPreview($, row.path, 'tree')
+    await act($, { tree: { ...press(t, row.path, row.isDir), cursor: row.path }, ...(row.isDir ? (row.isOpen ? {} : { list: row.path }) : { open: row.path }) })
+    return {}
+  })
+
+  // The tree's keys, while the pane holds them and the tree is shown: arrows and j/k move, enter opens, h/l close and
+  // open, q closes the tree, / goes to the search. Typing in the search is the search's. The answer comes first (50 ms);
+  // listing and opening run after it.
+  on('ui.key', { component: 'Pane', requestId: PANE, key: /^(up|down|left|right|return|[jkhlq/])$/ }, async ($, e, next) => {
+    if (!treeCols || e.ctrl || e.meta || e.shift || (await inSearch($))) return next(e)
+    if (e.key === 'q') {
+      void closeTree($).catch(() => undefined)
+      return {}
+    }
+    if (e.key === '/') {
+      void $.ui.focus({ requestId: PANE, key: 'search' }).then(r => { if (!r.deny) isSearching = true }).catch(() => undefined)
+      return {}
+    }
+    const done = keyed(await read($, fileTree), shownRows, e.key, treeView)
+    if (!done) return next(e)
+    scrolledAt = Date.now()
+    void act($, done).catch(() => undefined)
     return {}
   })
 
@@ -1763,22 +1855,6 @@ export const register: Register = (on, options) => {
     const to = Math.min(Math.max(0, Math.min(top, treeEnd) + by), treeEnd)
     if (to !== top) await update($, fileTree, t => ({ ...t, top: to }))
     return {}
-  })
-
-  // A file Claude reads glows purple in the tree, one it writes or edits orange. The call goes on as it came, unwaited.
-  on('tool.call', { tool: /^(Read|Edit|Write|NotebookEdit)$/ }, async ($, e, next) => {
-    const result = await next(e)
-    const path = 'file_path' in e ? e.file_path : 'notebook_path' in e ? e.notebook_path : undefined
-    if (!result.deny && !result.isError && typeof path === 'string') void ask($, { kind: 'touch', path: slashed(path), tone: e.tool === 'Read' ? 'read' : 'write' }).catch(() => undefined)
-    return result
-  })
-
-  // A shell command may change any file: the tree compares its folders and git's letters from before and after it.
-  on('tool.call', { tool: /^(Bash|PowerShell)$/ }, async ($, e, next) => {
-    const since = Date.now()
-    const result = await next(e)
-    if (!result.deny) void ask($, { kind: 'shell', since }).catch(() => undefined)
-    return result
   })
 
   // Whether the tree's search field holds the keys: typing there is the search, and Esc leaves it.
@@ -1824,7 +1900,7 @@ export const register: Register = (on, options) => {
   // The preview pane: tabs, an info line, the picture, and Codex's keys; after /tree, the files on its left.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     const ui = $.ui.resolve(e)
-    const { Box, Text, Button, Image } = ui
+    const { Box, Text, Button, Image, Code } = ui
     const p: Preview = await read($, preview)
     // Read so that a save draws the pane again; the file itself says when it was saved.
     await read($, seen)
@@ -1894,10 +1970,15 @@ export const register: Register = (on, options) => {
     if (picture) held = { path, size, picture }
     // shortcut: a long md shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
     // Reading is bounded too: $.fs.read refuses a whole file over 4 MiB.
-    const mdText = isMd ? await $.fs.read(path, { length: MD_READ }).catch(() => undefined) : undefined
+    // Any other file is read as text too: code, drawn highlighted with line numbers. One holding a NUL is not text.
+    const text = isMd || !isMedia(path) ? await $.fs.read(path, { length: MD_READ }).catch(() => undefined) : undefined
+    const mdText = text?.includes('\0') ? undefined : text
     // A read that filled its whole length stopped before the file's end.
     const isCut = mdText !== undefined && (mdText.length > MD_CHARS || new TextEncoder().encode(mdText).length >= MD_READ)
-    const cut = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    const whole = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    const cut = isMd ? whole : undefined
+    // Code's source holds no control character but tab and newline.
+    const code = isMd ? undefined : whole?.replace(/\r\n?/g, '\n').replace(/[\0-\x08\x0b-\x1f\x7f-\x9f]/g, '?').replace(/\n$/, '')
     // The file as the one fence of a page, longer than any run of backticks in it, so Claude Code draws it as code where it can't be a diagram.
     const mark = '`'.repeat(Math.max(3, ...(cut?.match(/`+/g) ?? []).map(r => r.length + 1)))
     const md = cut !== undefined && isMermaid ? `${mark}mermaid\n${cut.replace(/\n+$/, '')}\n${mark}` : cut
@@ -1906,7 +1987,7 @@ export const register: Register = (on, options) => {
       return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
     }).then(async () => ((await read($, preview)).tabs.length ? undefined : $.ui.close({ id: PANE })))
     return besideTree(
-      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
+      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && code === undefined && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
         <Box flexDirection="row" flexWrap="wrap">
           {p.tabs.map((tab, i) => (
             <Box key={`tab-${i}-box`} flexDirection="row" marginRight={1}>
@@ -1922,6 +2003,11 @@ export const register: Register = (on, options) => {
         {md !== undefined ? (
           <Box overflowY="scroll" flexDirection="column">
             {page($, ui, e.surface, md, path, columns, done, await copyIcon($))}
+            {isCut && <Box marginTop={1}><Text dimColor>Preview cut here: the file is longer. o opens it whole.</Text></Box>}
+          </Box>
+        ) : code !== undefined ? (
+          <Box overflowY="scroll" flexDirection="column">
+            <Code source={code} path={path} startLine={1} />
             {isCut && <Box marginTop={1}><Text dimColor>Preview cut here: the file is longer. o opens it whole.</Text></Box>}
           </Box>
         ) : (
@@ -1981,12 +2067,7 @@ export const register: Register = (on, options) => {
     if (e.id === PANE && e.origin.kind === 'person' && Date.now() - leftSearchAt < 1000) return { value: undefined }
     const closed = await next(e)
     if (e.id === PANE) {
-      await update($, fileTree, t => ({ ...t, root: '', query: '' }))
-      forgetListings()
-      git = undefined
-      index = undefined
-      found = undefined
-      isSearching = false
+      await forgetTree($)
       held = undefined
       fittedSize = ''
       // What its tab was playing has no stop button any more.

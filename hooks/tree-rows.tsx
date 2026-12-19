@@ -2,8 +2,8 @@
 import type { ClientModule } from 'claude-code'
 
 // One row of the tree as drawn: its text (indent, caret, name), the glow on it, whether the preview shows it, whether git
-// ignores it, git's letter for it, and a dim note after the name (a search hit's folder).
-export type TreeRow = { text: string; tone?: 'read' | 'write'; isShown?: true; isDim?: true; mark?: string; note?: string }
+// ignores it, git's letter for it, a dim note after the name (a search hit's folder), and whether the keys act on it.
+export type TreeRow = { text: string; tone?: 'read' | 'write'; isShown?: true; isDim?: true; mark?: string; note?: string; isCursor?: true }
 // `isMoving`: a glow runs along the name; else it is a still color. `gen` names the drawing, so a press names its row.
 export type TreeProps = { rows: TreeRow[]; isMoving: boolean; gen: number }
 type Local = { phase: number }
@@ -59,12 +59,12 @@ const TreeRows: ClientModule<TreeProps, Local> = (props, surface) => {
     const note = cut(r.note && !isCut ? `  ${r.note}` : '', room - whole.cells)
     const tail = ' '.repeat(Math.max(0, room - (isCut ? shown.cells + 1 : whole.cells) - note.cells))
     const after = note.text ? <Text dimColor>{note.text}</Text> : ''
-    if (!r.tone) return <Text bold={r.isShown} dimColor={r.isDim} color={r.isShown ? 'suggestion' : undefined}>{text}{after}{tail}</Text>
+    if (!r.tone) return <Text bold={r.isShown} dimColor={r.isDim} inverse={r.isCursor} color={r.isShown ? 'suggestion' : undefined}>{text}{after}{tail}</Text>
     const palette = TONES[r.tone]
-    if (!isLit) return <Text bold color={palette[0]}>{text}{after}{tail}</Text>
+    if (!isLit) return <Text bold inverse={r.isCursor} color={palette[0]}>{text}{after}{tail}</Text>
     const lead = text.length - text.trimStart().length
     const chars = [...text.slice(lead)]
-    return <Text bold>{text.slice(0, lead)}{chars.map((ch, i) => <Text color={shimmer(i, phase, chars.length, palette)}>{ch}</Text>)}{after}{tail}</Text>
+    return <Text bold inverse={r.isCursor}>{text.slice(0, lead)}{chars.map((ch, i) => <Text color={shimmer(i, phase, chars.length, palette)}>{ch}</Text>)}{after}{tail}</Text>
   }
   // Rows under the last one keep the line that parts the tree from the preview. A row is a Button as wide as the row,
   // not a pointer listener: it acts on release and not after a drag, and it leaves the terminal's mouse reports in cells,
