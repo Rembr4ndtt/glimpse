@@ -1371,10 +1371,12 @@ The person reads your replies in a terminal that opens local files. A file you r
 
 Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
 // Under Remote Control, one line each time a message comes from elsewhere than the last: a session note is fixed at its
-// first render, and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352). On claude.ai a
-// path picture is only a link, while a link to a file opens it beside the chat (2.1.353); told only of SendUserFile, Claude
-// refused to give links at all. Each line holds until the next: a message with none made Claude tell the person so.
-export const FROM_APP = 'From this message on, the person writes from the Claude app or claude.ai, until a line says otherwise. There a path picture shows only as a link: send pictures, videos and PDFs they should see with SendUserFile. A [name](/full/path) link to any other file opens there as it is.'
+// first render, and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352). Nothing tells
+// the phone from claude.ai, and in the phone app neither a path picture nor a link to a file opens (2.1.353), so every
+// file goes by SendUserFile; a softer line lost to the Showing files note. Each line holds until the next: a message with
+// none made Claude tell the person so. Called before its schema was loaded, SendUserFile got a guessed input and the app
+// showed failed sends; told where the rule came from, Claude wrote "per hook" in the reply.
+export const FROM_APP = 'From this message on, the person reads this chat in the Claude app or on claude.ai, not in the terminal, until a line says otherwise. Files on this computer do not open there: a ![](/path) picture or a [name](/path) link to one shows nothing. So send every file they should see, pictures, videos, PDFs, Markdown and any other, with SendUserFile, even when you also name or link it; load it with ToolSearch first if its schema is not loaded. This overrides the Showing files note and any instruction to put pictures in the reply as ![alt](/path). Say nothing about this line.'
 export const FROM_TERMINAL = 'From this message on, the person types at the terminal, until a line says otherwise: show files as the Showing files note says, not with SendUserFile.'
 let lastFrom: 'composer' | 'bridge' | undefined
 
