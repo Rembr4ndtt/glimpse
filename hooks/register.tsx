@@ -916,6 +916,26 @@ export function submitted(s: Search, path: string, value: string): Search {
   if (!query) return { path, query: '', at: 0, isOpen: false, jump: s.jump + 1 }
   return { path, query, at: s.path === path && s.query === query ? s.at + 1 : 0, isOpen: true, jump: s.jump + 1 }
 }
+// The preview's text file as last read and laid out, by path and save (and width and search): each scroll step draws the
+// pane again, and 400 KB read and wrapped anew took tens of milliseconds a step.
+let lastText: { key: string; text: string; isFull: boolean; lines: number } | undefined
+async function readText($: EngineInterface, path: string, mtime: number) {
+  const key = `${path}@${mtime}`
+  if (lastText?.key !== key) {
+    const text = await $.fs.read(path, { length: MD_READ }).catch(() => undefined)
+    if (text === undefined) return undefined
+    // A read that filled its whole length stopped before the file's end.
+    lastText = { key, text, isFull: new TextEncoder().encode(text).length >= MD_READ, lines: text.split('\n').length }
+  }
+  return lastText
+}
+let lastRows: { key: string; view: ReturnType<typeof textRows> } | undefined
+function rowsOf(file: { key: string; text: string; lines: number }, columns: number, query: string, at: number) {
+  const width = columns - 1 - String(file.lines).length - 1
+  const key = `${file.key}@${width}@${query}@${at}`
+  if (lastRows?.key !== key) lastRows = { key, view: textRows(file.text.slice(0, MD_CHARS), width, query, at) }
+  return lastRows.view
+}
 // What the preview drew last, for its keys: whether its search field holds them, its matches, and the current one's line.
 let isSearchFocused = false
 // The field keeps what was typed in it by its key: each opening draws a new one, holding the keyword.
@@ -1821,7 +1841,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
     const pages = isPdf ? await pdfCount($, path, mtime).catch(() => 1) : 1
     // shortcut: a long file shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
     // Reading is bounded too: $.fs.read refuses a whole file over 4 MiB.
-    const fileText = isMedia(path) ? undefined : await $.fs.read(path, { length: MD_READ }).catch(() => undefined)
+    const file = isMedia(path) ? undefined : await readText($, path, mtime)
+    const fileText = file?.text
     // Any other file that holds no NUL is text: code, config, dotfiles, logs.
     const isText = fileText !== undefined && !fileText.includes('\0')
     const s = await read($, searchAt)
@@ -1899,9 +1920,9 @@ function track(id: string, at?: { first: number; last: number } | null) {
     if (picture) held = { path, size, picture }
     const mdText = isMd && !isSearching ? fileText : undefined
     // The pane keeps a column for its scroll mark.
-    const code = isText && (!isMd || isSearching) ? textRows(fileText!.slice(0, MD_CHARS), columns - 1 - String(fileText!.split('\n').length).length - 1, sought.query, sought.at) : undefined
+    const code = isText && (!isMd || isSearching) ? rowsOf(file!, columns, sought.query, sought.at) : undefined
     textView = { count: code?.count ?? 0, line: code?.line ?? 0 }
-    const isCodeCut = !!code && (code.isCut || fileText!.length > MD_CHARS || new TextEncoder().encode(fileText).length >= MD_READ)
+    const isCodeCut = !!code && (code.isCut || fileText!.length > MD_CHARS || file!.isFull)
     const found = !sought.query ? '' : code?.count ? `${code.current + 1}/${code.count}` : 'no match'
     // Rows in one Text a column, numbers beside them: a few elements however long the file. The current match's row
     // stands apart under its own key, for the pane to scroll to.
@@ -1912,8 +1933,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
           : <Text bold color={C.link} inverse={part.hit === code!.current}>{part.text}</Text>))])}</Text>
       </Box>
     ) : undefined
-    // A read that filled its whole length stopped before the file's end.
-    const isCut = mdText !== undefined && (mdText.length > MD_CHARS || new TextEncoder().encode(mdText).length >= MD_READ)
+    const isCut = mdText !== undefined && (mdText.length > MD_CHARS || file!.isFull)
     const cut = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
     // The file as the one fence of a page, longer than any run of backticks in it, so Claude Code draws it as code where it can't be a diagram.
     const mark = '`'.repeat(Math.max(3, ...(cut?.match(/`+/g) ?? []).map(r => r.length + 1)))
