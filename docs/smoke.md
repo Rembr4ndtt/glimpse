@@ -14,5 +14,9 @@ What the tests can't see: how it looks and reacts in a real terminal. Run these 
 | 8 | Open an audio file and press `space` twice | It plays, then stops | macOS, Linux |
 | 9 | Paste three pictures | Three thumbnails in the order you pasted them | macOS |
 | 10 | Scroll up and down fast in a long session | The reply you were reading stays where it was | all |
-| 11 | Click a link to a picture, then press `o` | It opens in its own app | Windows, WSL |
+| 11 | Run `/preview` on a picture, then press `o` | It opens in its own app | Windows, WSL |
 | 12 | Ask for a small mermaid flowchart and a pie, then one too wide for the window; run `/preview` on a `.mmd` file | The first two are drawn in box lines, the last shows its source, the file opens as one diagram; copy gives the source | all |
+| 13 | Run `/preview` on a `.py` file, press `/`, type a word that occurs several times, Enter, then `n` and `N` | Line numbers; the count shows, the matches are marked, the pane scrolls to each | all |
+| 14 | Press `e`, change a line, save and quit | The editor opens at the match's line; the preview shows the change | macOS, Linux |
+| 15 | Open a picture in the preview, press `+` twice, `l`, then `0` | It grows to 150%, moves right, then fits again | macOS, Linux |
+| 16 | Under Remote Control, ask from the Claude app for a picture and a Markdown file | Both arrive in the app; the terminal shows the picture once, with each name and size | macOS |

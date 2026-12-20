@@ -1,7 +1,7 @@
 {
   "name": "glimpse",
   "version": "0.30.0",
-  "description": "Code blocks with a frame and a copy button, pictures inside replies, thumbnails of the pictures you paste, and a side preview for Markdown, code, PDF and pictures, with search and edit",
+  "description": "Pictures, mermaid diagrams, video and audio inside replies, framed code with a copy button, thumbnails of the pictures you paste, a side preview for Markdown, code, PDF and pictures with search and edit, and files that reach your phone under Remote Control",
   "author": {
     "name": "Rembr4ndtt",
     "url": "https://github.com/Rembr4ndtt"
@@ -14,7 +14,8 @@
     "markdown",
     "pdf",
     "preview",
-    "images"
+    "images",
+    "mermaid"
   ],
   "types": "./types/index.d.ts",
   "userConfig": {
@@ -27,6 +28,12 @@
         "catppuccin"
       ],
       "default": "theme"
+    },
+    "drawEveryPicture": {
+      "type": "boolean",
+      "title": "Draw every picture (turns off Claude Code's thumbnails)",
+      "description": "Glimpse turns off Claude Code's own picture thumbnails for its sessions and draws every picture itself. Switch off to keep Claude Code's thumbnails; setting CLAUDE_CODE_IMAGE_THUMBNAILS=1 keeps them too.",
+      "default": true
     },
     "tellClaude": {
       "type": "boolean",

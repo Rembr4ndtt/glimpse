@@ -1,10 +1,10 @@
-<h1 align="center">glimpse</h1>
+<h1 align="center">Glimpse</h1>
 
 <p align="center"><em>See the code, pictures and files Claude talks about, right beside the chat.</em></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-89b4fa?style=flat-square" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/Claude%20Code-2.1.353-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.353">
+  <img src="https://img.shields.io/badge/Claude%20Code-2.1.353%20on%20macOS-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.353 on macOS">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20%C2%B7%20WSL-89b4fa?style=flat-square" alt="macOS, Linux, Windows and WSL">
 </p>
 
@@ -16,11 +16,11 @@
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-Claude makes a chart and hands you `/private/tmp/claude-…/scratchpad/sales.png`. A diagram arrives as mermaid source, and the screenshot you just pasted is `[Image #1]`. When you read the chat on your phone, the picture is a card that never loads.
+In Claude Code, everything that isn't text arrives as text. The chart Claude made is a path to a PNG, a mermaid diagram is its source, and the screenshot you just pasted is `[Image #1]`. Read the same chat on your phone and a picture is a card that never loads.
 
-glimpse puts those in front of you. The chart is drawn in the reply, the diagram in box lines, and your pasted pictures above the prompt. Click a file Claude links and it opens beside the chat. Under Remote Control, every file Claude shows reaches your phone too.
+Glimpse puts those in front of you. The chart is drawn in the reply, the diagram in box lines, and your pasted pictures above the prompt. Click a file Claude links and it opens beside the chat. Under Remote Control, every file Claude shows reaches your phone too.
 
-![A short tour: a Markdown plan and a PDF open beside the chat, a chart is drawn in the reply, a code block is copied, and three pasted pictures show above the prompt](docs/tour.gif)
+![A short tour: a chart in a reply opens beside the chat and zooms in, a Markdown plan beside the chat updates when it is saved, a code file is searched with /, a mermaid flowchart is drawn in box lines, and three dropped pictures show as thumbnails above the prompt](docs/tour.gif)
 
 ## Install
 
@@ -50,73 +50,83 @@ sudo apt install librsvg2-bin    # SVG pictures (rsvg-convert), optional
 
 Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpeg draws an SVG that states its width and height; any other SVG stays a link.
 
+### Glimpse draws every picture
+
+Claude Code 2.1.346 and later can draw its own small thumbnails, in fullscreen Ghostty and kitty, where a small screenshot stays too small to read. Glimpse turns those off for its sessions and draws every picture itself, pasted and in replies. To keep Claude Code's, switch off **Draw every picture** in `/config` (or set `CLAUDE_CODE_IMAGE_THUMBNAILS` to `1`); Glimpse then steps aside where Claude Code draws them, so nothing shows twice. Claude Code's "Image in clipboard" hint stays either way: it has no switch (measured on 2.1.353).
+
 ## What you get
 
 **The same reply, before and after.**
 
-![The same reply in plain Claude Code and with glimpse: the chart is drawn and the code blocks are framed](docs/compare.png)
+![The same reply in plain Claude Code and with Glimpse: plain Claude Code shows the chart as its path; Glimpse draws it in a frame with its file name under it, and frames each code block with its language and a copy icon](docs/compare.png)
 
 ### Pictures right in the reply
 
-A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work; an SVG is drawn as large as its place, whatever size it says. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. Pictures that fit stand side by side. Click one to open it beside the chat, where `+` and `-` zoom it. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
+A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work. An SVG is drawn at the size it states (its width and height, else its viewBox), as a picture that size would be; macOS draws it with its own `sips`, Linux with `rsvg-convert` or ffmpeg. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. A small one is enlarged to about 40 columns, at most three times its own size (an SVG 1.5 times), so its text reads and an icon stays small. Pictures that fit stand side by side. Click one to open it beside the chat, where `+` and `-` zoom it. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
 
-When Claude read the picture earlier in the same answer, Claude Code may already show it under the Read row. Then the reply holds a link to it instead of a second copy.
+Where Claude Code draws its own thumbnails ([see above](#glimpse-draws-every-picture)), a picture Claude read earlier in the same answer already shows under the Read row, so the reply holds a link to it instead of a second copy.
 
-![Claude answers with a chart drawn in the reply; its file name opens it beside the chat](docs/inline.gif)
+![A chart drawn in Claude's reply, framed, with its file name under it; a click on it opens it beside the chat, where + zooms it to 150% and 200%](docs/inline.gif)
 
-You don't have to ask for it. glimpse adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
+You don't have to ask for it. Glimpse adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
 
 ### Code blocks you can copy
 
 Each block gets a frame, its language on top and a copy icon beside the first line. One click copies the code and nothing else.
 
-![Clicking the copy icon of a code block; it turns into a check mark](docs/code.gif)
+![Clicking the copy icon of a framed code block; it turns into a check mark](docs/code.gif)
 
 ### Mermaid as diagrams
 
-A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by glimpse itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line glimpse can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram.
+A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by Glimpse itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line Glimpse can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram. A very large flowchart (over 80 edges or 4 KB) shows its source too. Known limit: in a flowchart, an edge that runs back against the flow (`C -->|no| A` in an `LR` chart) can be drawn with its label on a box's border and no line of its own; the source says what it means.
 
 ### Thumbnails of the pictures you paste
 
-Paste or drop several pictures and check them before you send. Click one to see it large; `Shift+C` copies it.
+Paste or drop several pictures and check them before you send. Click one to open it beside the chat; `Shift+C` copies it.
 
-Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. glimpse leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen. Set `CLAUDE_CODE_IMAGE_THUMBNAILS` to `0` (under `"env"` in `settings.json`) and glimpse draws every picture itself, pasted and in replies; the "Image in clipboard" hint stays, since it is Claude Code's and has no switch (measured on 2.1.353).
+If you [kept Claude Code's thumbnails](#glimpse-draws-every-picture), Glimpse leaves pasted pictures to them where Claude Code draws them (fullscreen Ghostty and kitty, tmux inside them included).
 
-![Three pasted pictures show as thumbnails; one is opened large and copied](docs/thumbnails.gif)
+![Three dropped pictures show as numbered thumbnails above the prompt; a click on the second opens it beside the chat](docs/thumbnails.gif)
 
 ### Files that reach your phone
 
-With Remote Control on, you may read the chat in the Claude app or on claude.ai, where a file on your computer doesn't open. glimpse has Claude send every file it shows with SendUserFile, so the picture or document arrives on the phone. In the terminal each sent file shows once: the picture, then its name, which opens it beside the chat, and its size.
+With Remote Control on, you may read the chat in the Claude app or on claude.ai, where a file on your computer doesn't open. Glimpse has Claude send every file it shows with SendUserFile, so the picture or document arrives on the phone. In the terminal each sent file shows once: the picture, then its name, which opens it beside the chat, and its size.
 
 ### Markdown, rendered
 
-Click a link to a Markdown file, a picture, a PDF, a video or an audio file in a reply, or run `/preview <path>`. The preview follows the file: save it and the new version shows. Pictures and PDFs do the same.
-
-A link to any other file, such as code, is left to Claude Code. In fullscreen, in a git repository and a window at least 110 columns wide, it shows the file beside the chat with line numbers.
-
-`/preview <path>` also opens code and other text files, such as `.py`, `.html`, `.json` or a `Makefile`, as plain text with line numbers. In those and in Markdown, `/` searches: type a word and press Enter for the first match, Enter again or `n` for the next one, `N` for the one before. Matches are marked whatever their case, and the count shows beside the field. While you search, Markdown shows its source. `e` opens the file in your terminal editor, at the current match where the editor allows it, and the preview shows your changes when you quit.
+Click a link to a Markdown file in a reply, or run `/preview <path>`. Where Glimpse draws pictures, links to pictures, PDFs, videos and audio open the same way. The preview follows the file: save it and the new version shows.
 
 Tables are fitted to the pane, check lists get real boxes, code gets the same frame and copy icon as in a reply, and links to files beside it open in a new tab.
 
-![A Markdown plan opens beside the chat, updates when the file changes, and scrolls down to a table fitted to the pane](docs/markdown.gif)
+![A Markdown plan opens beside the chat, shows two more tasks done when the file is saved, and scrolls down to a wide table fitted to the pane](docs/markdown.gif)
+
+### Code and text files, searchable
+
+`/preview <path>` opens code and other text files, such as `.py`, `.html`, `.json` or a `Makefile`, as plain text with line numbers. A link to one in a reply stays Claude Code's: in fullscreen, in a git repository and a window at least 110 columns wide, Claude Code shows it beside the chat itself (measured on 2.1.353).
+
+In these files and in Markdown, `/` searches: type a word and press Enter for the first match, Enter again or `n` for the next one, `N` for the one before. Matches are marked whatever their case, and the count shows beside the field. While you search, Markdown shows its source.
+
+`e` opens the file in your terminal editor, at the current match where the editor allows it. The preview shows your changes when you quit.
+
+![/preview opens a Python file with line numbers; / finds avg, with its four matches marked and counted, n and N step between them, and e opens nano at the match; the line saved there shows in the preview](docs/search.gif)
 
 ### PDF, page by page
 
 `]` and `[` turn the pages.
 
-![A PDF opens beside the chat and turns to its second page](docs/pdf.gif)
+![A PDF opens beside the chat on its first page and turns to the second with \]](docs/pdf.gif)
 
 ### Video
 
 A video shows its size, its length and a still frame. `o` plays it in your own player. Works with mp4, mov, m4v, mkv, webm and avi.
 
-![A .mov file opens as a still frame, then plays in QuickTime Player](docs/video.gif)
+![A .mov file shows as a framed still frame in the reply; a click opens it beside the chat with its size and length, and o plays it in QuickTime Player](docs/video.gif)
 
 ### Audio
 
-Audio shows its waveform, and `space` plays or stops it. Works with mp3, m4a, wav, aac, flac, opus, aiff and caf.
+Audio shows its waveform, and `space` plays or stops it. Works with mp3, m4a, wav, aac, flac, ogg, opus, aiff, aif and caf.
 
-![An audio file opens as a waveform and plays with the space bar](docs/audio.gif)
+![An audio file shows in the reply as a waveform with a play button; opened beside the chat, the space bar plays it and stops it](docs/audio.gif)
 
 <sub><a href="docs/audio.mp4">The same clip with sound</a></sub>
 
@@ -124,7 +134,7 @@ Audio shows its waveform, and `space` plays or stops it. Works with mp3, m4a, wa
 
 While Claude is working, the first `Esc` closes the preview and Claude carries on. The next one interrupts as usual.
 
-![Esc closes the preview while a command keeps running](docs/esc.gif)
+![While Claude runs a command, a Markdown preview is open beside the chat; Esc closes it and the command keeps running](docs/esc.gif)
 
 ### Keys in the preview
 
@@ -135,7 +145,7 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `p` | Show or hide the path |
 | `Shift+C` | Copy the picture itself (macOS, Linux) |
 | `space` | Play or stop audio (macOS, Linux) |
-| `o` | Open the file in its own app |
+| `o` | Open the file in its own app; a program (an app, a script, an executable) is shown in Finder on macOS instead of started, and not opened on Linux |
 | `[` `]` | Previous and next PDF page |
 | `1` to `9` | Switch tabs |
 | `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits; `[−]` and `[+]` beside its size do the same with the mouse |
@@ -153,15 +163,17 @@ If the prompt has text in it, click the preview once before using a key other th
 |---|---|---|---|
 | Framed code blocks, copy | yes | yes | yes |
 | Local links, Markdown preview | yes | yes | yes |
-| Pictures, PDF pages, video, audio | yes | yes, with ffmpeg | a link; `o` opens the file in its own app |
-| Thumbnails of pasted pictures | yes | no | no |
+| Code and text files, search | yes | yes | yes |
+| Edit with `e` | yes | yes | no |
+| Pictures, PDF pages, video, audio | yes | yes, with ffmpeg (PDF also needs poppler) | `/preview <path>`, then `o` opens the file in its own app |
+| Thumbnails of pasted pictures | yes | yes, not yet tried by hand | no |
 
 Claude Code draws no pictures in Windows Terminal, so the features that need them are off there. Linux is tested on Ubuntu 26.04 under X11.
 
 <details>
 <summary><strong>How it looks in Windows Terminal</strong></summary>
 
-![glimpse in Windows Terminal](docs/windows.png)
+![Glimpse in Windows Terminal](docs/windows.png)
 
 </details>
 
@@ -177,11 +189,11 @@ Pictures need a terminal that can draw them:
 
 **Known limit:** in a session where almost every reply holds a picture, a fast scroll can jump now and then.
 
-glimpse is tested on **Claude Code 2.1.353** on macOS, on 2.1.352 on Windows and WSL, and on 2.1.351 on Linux. Older versions may lack the plugin API it uses.
+Glimpse is tested on **Claude Code 2.1.353** on macOS, on 2.1.352 on Windows and WSL, and on 2.1.351 on Linux; on Linux, Windows and WSL, search and `e` are covered by the tests but not yet tried by hand. Older versions of Claude Code may lack the plugin API it uses.
 
 ## Colors
 
-Run `/config` and set glimpse's **Palette**:
+Run `/config` and set Glimpse's **Palette**:
 
 - `theme` (the default) follows your Claude Code theme, light or dark.
 - `catppuccin` gives pink bold text and green inline code, tuned for dark terminals.
@@ -189,12 +201,14 @@ Run `/config` and set glimpse's **Palette**:
 ## What it reads and runs
 
 - **Nothing is sent over the network.**
-- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line when it turns on and one when it turns off: the reply may be read in the Claude app or on claude.ai, where files on your computer don't open, even when you typed the message at the terminal, so Claude sends every file with SendUserFile, which the terminal shows too. You can read them in [`register.tsx`](hooks/register.tsx) (`showing`, `REMOTE_ON`, `REMOTE_OFF`) and turn them off in `/config`.
-- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, glimpse reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
+- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. Under Remote Control, one more line when it turns on and one when it turns off. The reply may then be read in the Claude app or on claude.ai, where files on your computer don't open, even when you typed the message at the terminal. So Claude sends every file with SendUserFile, which the terminal shows too. You can read them in [`register.tsx`](hooks/register.tsx) (`showing`, `REMOTE_ON`, `REMOTE_OFF`) and turn them off in `/config`.
+- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, or Claude sends a file with SendUserFile, Glimpse reads that file to draw it, without a click. When you resume a session on macOS or Linux, it reads that session's messages to size the pictures in them.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
 - **Your editor:** `e` runs `$VISUAL`, else `$EDITOR`, else `nano`, on the file the preview shows, and nothing else. It never runs until you press it.
-- **Claude Code's settings file:** once per session, unless `CLAUDE_CODE_IMAGE_THUMBNAILS` is `0`, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.
-- **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where glimpse shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
+- **Claude Code's settings file:** once per session, unless `CLAUDE_CODE_IMAGE_THUMBNAILS` is `0`, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so Glimpse doesn't draw the same picture twice. Nothing else from that file reaches Glimpse.
+- **Pasted pictures:** when a new `[Image #n]` appears, Glimpse looks for the copy Claude Code keeps of it in its own temp folder (`sh` runs that lookup). Only when there is none, on macOS, the clipboard is read once, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead; to tell a drop from a paste, `osascript` asks how many seconds ago the mouse last dragged and a key was last pressed. This is macOS only.
+- **One variable it sets:** when a session starts, `CLAUDE_CODE_IMAGE_THUMBNAILS=0` in Claude Code's own process, so Glimpse draws every picture; the commands Claude Code starts inherit it. Not set where it is `1` or **Draw every picture** is off.
+- **Environment:** `printenv` reads `HOME`, `TERM`, `TERM_PROGRAM`, `TMUX`, `SSH_CONNECTION`, `CLAUDE_CONFIG_DIR`, `VISUAL` and `EDITOR`, to know the terminal, the temp folder and your editor.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached.
 - **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `rsvg-convert`, if installed, draws SVG files, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs, and inside tmux `tmux` says which terminal is attached.
@@ -206,8 +220,9 @@ Run `/config` and set glimpse's **Palette**:
 - **A picture stays empty or shows only its name:** the file may have moved, or your terminal can't draw pictures. Run `/preview <path>`, then press `o` to open it in its own app.
 - **"poppler is missing":** run `brew install poppler`, or `sudo apt install poppler-utils` on Linux.
 - **The copy icon is an empty box:** your terminal font has no icons. Ghostty and kitty include them; elsewhere, use a [Nerd Font](https://www.nerdfonts.com).
-- **A thumbnail shows the wrong picture:** Claude Code doesn't tell plugins which file was pasted, so glimpse looks it up. Pasting from a menu with the mouse can fool it. Claude still gets the right picture.
-- **A long Markdown file is cut:** the preview stops at 90,000 characters. Press `o` to open the whole file.
+- **A thumbnail shows the wrong picture:** Glimpse shows the copy Claude Code keeps of each pasted picture. Where it finds none, on macOS it reads the clipboard instead, and pasting from a menu with the mouse can fool that. Claude still gets the right picture.
+- **A long file is cut:** the preview stops at 90,000 characters. Press `o` to open the whole file.
+- **`space` plays nothing on Linux:** your ffmpeg came without `ffplay`. Install your distribution's full ffmpeg package.
 
 ## Update or uninstall
 
@@ -223,11 +238,13 @@ claude plugin uninstall glimpse
 claude plugin marketplace remove glimpse
 ```
 
-Coming from pretty-chat, glimpse's old name? Remove it first with `claude plugin uninstall pretty-chat` and `claude plugin marketplace remove pretty-chat`, then install glimpse.
+If you installed it for one project, add `--scope project` (or `--scope local`) to `uninstall`.
+
+Coming from pretty-chat, Glimpse's old name? Remove it first with `claude plugin uninstall pretty-chat` and `claude plugin marketplace remove pretty-chat`, then install Glimpse.
 
 ## Contributing
 
-Bug fixes are welcome as pull requests. For a feature, open an issue first. glimpse only makes what is already in the chat easier to see or open, and it never uses the network. If you used AI, say which.
+Bug fixes are welcome as pull requests. For a feature, open an issue first. Glimpse only makes what is already in the chat easier to see or open, and it never uses the network. If you used AI, say which.
 
 To try a change, start `claude --plugin-dir .` in your copy of this repository. `claude plugin test` runs the tests, and [docs/smoke.md](docs/smoke.md) lists what to check by hand.
 
