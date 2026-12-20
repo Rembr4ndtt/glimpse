@@ -45,15 +45,19 @@ export type Block =
   | { kind: 'image'; alt: string; path: string }
 
 const LIST_ITEM = /^([-*]|\d+\.) (.*)$/
+// A link's target as CommonMark reads it: no space, and parentheses only in balanced pairs, one level deep.
+const TARGET = String.raw`(?:[^()\s]|\([^()\s]*\))+`
+// One that is a file on this machine; LOCAL_PATH leaves out file:// targets.
+const LOCAL_PATH = String.raw`\/${TARGET}|~\/${TARGET}|[A-Za-z]:[\\/]${TARGET}`
 // A markdown link or image whose target is a file on this machine.
-const LOCAL = /\]\((\/[^)\s]+|~\/[^)\s]+|[A-Za-z]:[\\/][^)\s]+|file:\/\/[^)\s]+)\)/
+const LOCAL = new RegExp(String.raw`\]\((${LOCAL_PATH}|file:\/\/${TARGET})\)`)
 // The replies this mod draws, by their text: with a picture line, or else with a link to a local file (or, in the fixed
 // palette, bold or code). Claude Code waits for a hook before a row's first drawing, and a late answer makes the transcript
 // jump while scrolling, so the rest is never asked about.
 export const PICTURES = /(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/)/
 export const LINKS = /^(?![\s\S]*(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))[\s\S]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/)/
 const COLORED = /^(?![\s\S]*(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))[\s\S]*(\*\*|`|\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))/
-const IMAGE_LINE = /^!\[([^\]]*)\]\((\/[^)\s]+|~\/[^)\s]+|[A-Za-z]:[\\/][^)\s]+|file:\/\/[^)\s]+)\)$/
+const IMAGE_LINE = new RegExp(String.raw`^!\[([^\]]*)\]\((${LOCAL_PATH}|file:\/\/${TARGET})\)$`)
 const PICTURE = /\.(png|jpe?g|webp|gif|heic|tiff?|bmp|svg)$/i
 const SVG = /\.svg$/i
 const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
@@ -102,7 +106,7 @@ const isWhole = (path: string) => /^(\/|[A-Za-z]:\/)[^\0-\x1f]*$/.test(path)
 // Code spans and fences show links and pictures as they are written.
 const CODE = /(`+)[^`][\s\S]*?\1(?!`)/g
 const hasLocal = (text: string) => LOCAL.test(text.replace(CODE, ''))
-const LOCAL_TARGET = /(`+)[^`][\s\S]*?\1(?!`)|\]\((\/[^)\s]+|~\/[^)\s]+|[A-Za-z]:[\\/][^)\s]+)\)/g
+const LOCAL_TARGET = new RegExp(String.raw`(\`+)[^\`][\s\S]*?\1(?!\`)|\]\((${LOCAL_PATH})\)`, 'g')
 
 // A picture needs no blank line around it: a line that holds only one stands apart, unless it is inside a fence.
 function picturesApart(chunk: string) {
@@ -150,11 +154,11 @@ export function blocks(text: string, isPlain = false): Block[] {
 export function linkable(text: string) {
   return text.replace(LOCAL_TARGET, (all, _tick, target?: string) => {
     if (!target) return all
-    const path = toPath(target)
-    // A bracket would end the link early.
-    return `](file://${/^[A-Za-z]:/.test(path) ? '/' : ''}${encodeURI(path).replace(/\(/g, '%28').replace(/\)/g, '%29')})`
+    return `](${fileHref(toPath(target))})`
   })
 }
+// A whole path as a file: link. A bracket would end the link early.
+const fileHref = (path: string) => `file://${path.startsWith('/') ? '' : '/'}${encodeURI(path).replace(/\(/g, '%28').replace(/\)/g, '%29')}`
 
 // Claude Code draws pictures in kitty, Ghostty and iTerm2, not in Windows Terminal. So on macOS and Linux they are drawn;
 // on Windows and WSL a picture is a link, and its tab offers to open it.
@@ -1325,7 +1329,7 @@ const isMedia = (path: string) => PICTURE.test(path) || VIDEO.test(path) || AUDI
 // The file links of a linkable text a click opens in the preview: those it draws. Any other is Claude Code's own, which
 // shows a source file beside the chat with its line numbers.
 export const pressable = (text: string, hasPictures: boolean) =>
-  [...text.matchAll(/\]\((file:\/\/[^)\s]+)\)/g)].map(m => m[1]!).filter(href => MARKDOWN.test(toPath(href)) || MERMAID.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
+  [...text.matchAll(new RegExp(String.raw`\]\((file:\/\/${TARGET})\)`, 'g'))].map(m => m[1]!).filter(href => MARKDOWN.test(toPath(href)) || MERMAID.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
 
 // The files of a SendUserFile call, from the model: only whole paths of files that exist, a relative one taken from the
 // session's folder.
@@ -1338,8 +1342,7 @@ async function sentPaths($: EngineInterface, files: unknown[]) {
 }
 // Files as a reply would show them: pictures, video and audio in place, the rest as links.
 function asReply(paths: string[]) {
-  const target = (f: string) => `file://${f.startsWith('/') ? '' : '/'}${encodeURI(f).replace(/\(/g, '%28').replace(/\)/g, '%29')}`
-  return paths.map(f => `${PICTURE.test(f) || VIDEO.test(f) || AUDIO.test(f) ? '!' : ''}[${f.split('/').pop()!.replace(/[[\]]/g, '')}](${target(f)})`).join('\n\n')
+  return paths.map(f => `${PICTURE.test(f) || VIDEO.test(f) || AUDIO.test(f) ? '!' : ''}[${f.split('/').pop()!.replace(/[[\]]/g, '')}](${fileHref(f)})`).join('\n\n')
 }
 // A size as Claude Code writes it in its list of sent files.
 export const bytes = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`)
@@ -1354,7 +1357,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   // A picture Claude Code drew under its Read row in this reply's turn is a link here, not drawn a second time.
   const shownAbove = drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE) && PICTURES.test(e.props.text) ? await drawnAbove($, e.props.text) : []
   const parts = all.map(p =>
-    p.kind === 'image' && (!(hasPictures && (!SVG.test(p.path) || drawnSvgs.has(p.path))) || shownAbove.includes(p.path)) ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
+    p.kind === 'image' && (!(hasPictures && (!SVG.test(p.path) || drawnSvgs.has(p.path))) || shownAbove.includes(p.path)) ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](${fileHref(p.path)})` } : p)
   if (parts.every(p => p.kind === 'markdown' && !hasLocal(p.text))) return undefined
   const ui = $.ui.resolve(e)
   const { Box, Text, Markdown, Button, Image } = ui
