@@ -507,7 +507,7 @@ function ask<K extends Job['kind']>($: EngineInterface, job: Job & { kind: K }):
 }
 function work($: EngineInterface, job: Job): Promise<unknown> {
   if (job.kind === 'png') return toPng($, job.path, job.budget, job.box)
-  if (job.kind === 'pdf') return pdfPage($, job.path, job.page, job.mtime, job.box)
+  if (job.kind === 'pdf') return pdfOnce($, job.path, job.page, job.mtime, job.box)
   if (job.kind === 'size') return sizeOf($, job.path)
   if (job.kind === 'warm') return warm($)
   if (job.kind === 'swap') return swapIn($, job.id, job.pictures)
@@ -665,6 +665,17 @@ async function pdfCount($: EngineInterface, path: string, mtime: number) {
     pdfPages.set(id, pages)
   }
   return pages
+}
+// A page being made, by its file, save, page and size: drawings at the same time share the one pdftoppm run.
+const pdfJobs = new Map<string, ReturnType<typeof pdfPage>>()
+function pdfOnce($: EngineInterface, path: string, page: number, mtime: number, box: Shape) {
+  const id = `${path}@${mtime}@${page}@${box.width}x${box.height}`
+  let job = pdfJobs.get(id)
+  if (!job) {
+    job = pdfPage($, path, page, mtime, box).finally(() => pdfJobs.delete(id))
+    pdfJobs.set(id, job)
+  }
+  return job
 }
 async function pdfPage($: EngineInterface, path: string, page: number, mtime: number, box: Shape) {
   const id = `${path}@${mtime}`
