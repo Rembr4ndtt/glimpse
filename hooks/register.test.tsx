@@ -575,14 +575,14 @@ test('a narrow picture\'s name stays on one line, an audio card names its file, 
   } as never)
   const narrow = await mount('![Bar](/a/a-rather-long-file-name-for-a-bar.jpg)')
   const row = (await narrow.find({ type: 'Box', key: 'name-0-row' }))!.props as { width: number }
-  const label = (await narrow.find({ type: 'Button', key: 'name-0' }))!
   expect(row.width).toBeGreaterThanOrEqual(24)
-  expect(JSON.stringify(label).includes('a-rather-long-file-name-for-a-bar.jpg')).toBe(false)
-  expect(JSON.stringify(label)).toContain('…')
+  // Cut in its middle to the row, never wrapped.
+  const label = (await narrow.find({ type: 'Text', text: /^a-rather.*….*bar\.jpg$/ }))?.text ?? ''
+  expect(label.length > 0 && label.length <= row.width).toBe(true)
   await narrow.unmount()
   const audio = await mount('![Song](/a/deep/folder/song.mp3)')
-  expect(JSON.stringify(await audio.find({ type: 'Button', key: 'name-0' }))).toContain('song.mp3')
-  expect(JSON.stringify(await audio.find({ type: 'Button', key: 'name-0' }))).not.toContain('/a/deep/folder')
+  expect(await audio.find({ type: 'Text', text: 'song.mp3' })).toBeDefined()
+  expect(await audio.find({ type: 'Text', text: '/a/deep/folder/song.mp3' })).toBeUndefined()
   await audio.unmount()
   const video = await mount('![Clip](/a/clip.mp4)')
   expect((await video.find({ type: 'Box', key: 'frame-0' }))?.props).toMatchObject({ borderStyle: 'single' })
