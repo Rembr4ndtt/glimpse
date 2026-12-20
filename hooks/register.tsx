@@ -1514,6 +1514,8 @@ async function sentPaths($: EngineInterface, files: unknown[]) {
 function asReply(paths: string[]) {
   return paths.map(f => `${PICTURE.test(f) || VIDEO.test(f) || AUDIO.test(f) ? '!' : ''}[${f.split('/').pop()!.replace(/[[\]]/g, '')}](${fileHref(f)})`).join('\n\n')
 }
+// A name cut in its middle to `width` characters, so it stays on one line.
+const middle = (s: string, width: number) => (s.length <= width ? s : `${s.slice(0, Math.ceil((width - 1) / 2))}…${s.slice(s.length - Math.floor((width - 1) / 2))}`)
 // A size as Claude Code writes it in its list of sent files.
 export const bytes = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`)
 
@@ -1601,9 +1603,9 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     if (AUDIO.test(p.path)) {
       // An audio card: play/pause, the name and length, and its waveform.
       const isPlaying = nowPlaying === p.path
-      const where = home && p.path.startsWith(`${home}/`) ? `~${p.path.slice(home.length)}` : p.path
-      // Wide enough for the whole path on one line (one space in, as the button's label), within the reply.
-      const card = Math.min(width, Math.max(60, where.length + 5))
+      const file = p.path.split('/').pop()!
+      // Wide enough for the whole name on one line (one space in, as the button's label), within the reply.
+      const card = Math.min(width, Math.max(60, file.length + 5))
       return (
         <Box borderStyle="round" borderColor={C.frame} paddingX={1} flexDirection="column" width={card}>
           <Box key={`audio-${i}-row`} flexDirection="row">
@@ -1613,17 +1615,17 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
             <Text> {p.alt || p.path.split('/').pop()}</Text>
             <Text dimColor>{lengths.get(p.path) ? ` · ${lengths.get(p.path)}` : ''}</Text>
           </Box>
-          <Box key={`audio-${i}-name`}>{name(p.path, where, i)}</Box>
+          <Box key={`audio-${i}-name`}>{name(p.path, file, i)}</Box>
           <Box paddingLeft={1}>{drawn(picture, card - 6, Math.max(2, Math.round(((card - 6) * picture.height) / picture.width / 2)), p.path, i)}</Box>
         </Box>
       )
     }
     if (VIDEO.test(p.path)) {
       // A video is a still frame here; its button plays it in the system's own player.
-      const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width), height: Math.min(PLACE.height, tall) })
+      const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) })
       return (
         <Box flexDirection="column">
-          {drawn(picture, columns, rows, p.alt || p.path, i)}
+          <Box key={`frame-${i}`} borderStyle="single" borderColor={C.frame} width={columns + 2}>{drawn(picture, columns, rows, p.alt || p.path, i)}</Box>
           <Box key={`play-${i}-row`} marginLeft={-1} flexDirection="row">
             <Button key={`play-${i}`} plain onPress={keepKeys($, () => openFile($, p.path))}>
               <Text color={C.link}> ▶ Open </Text>
@@ -1644,7 +1646,8 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
             </Button>
           </Box>
         </Box>
-        <Box key={`name-${i}-row`} {...(sizes ? {} : { width: columns + 2 })}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
+        {/* At least 24 columns under a narrow picture, the name cut in its middle: a Button wraps at a space or mid-word. */}
+        <Box key={`name-${i}-row`} {...(sizes ? {} : { width: Math.max(24, columns + 2) })}>{name(p.path, sizes ? p.path.split('/').pop()! : middle(p.path.split('/').pop()!, Math.max(24, columns + 2)), i)}</Box>
       </Box>
     )
   }
