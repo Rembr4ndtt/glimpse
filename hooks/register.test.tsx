@@ -169,6 +169,19 @@ test('an md tab is drawn as Markdown in the preview pane', async ($, on) => {
   await ui.unmount()
 })
 
+test('in the Markdown preview a web link opens on a plain click; file links open in the preview', async ($, on) => {
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/notes.md'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }))
+  on('fs.read', () => ({ value: 'See [web](https://x.dev), [n](/a/n.md) and [code](x.ts).' }))
+  const ui = await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  expect((await ui.find({ type: 'Markdown' }))?.props?.pressableLinks).toEqual(['file:///a/n.md', 'file:///a/x.ts'])
+  await ui.unmount()
+})
+
 test('pictures in the draft are drawn above the prompt, one per image', async ($, on) => {
   on('state.get', (_, e) => ((e as { key?: string }).key === 'pasted'
     ? { value: { value: [{ n: 1, file: '/a.png' }, { n: 2, file: '/b.png' }], version: 1 } }
