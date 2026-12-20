@@ -18,5 +18,6 @@ What the tests can't see: how it looks and reacts in a real terminal. Run these 
 | 12 | Ask for a small mermaid flowchart and a pie, then one too wide for the window; run `/preview` on a `.mmd` file | The first two are drawn in box lines, the last shows its source, the file opens as one diagram; copy gives the source | all |
 | 13 | Run `/preview` on a `.py` file, press `/`, type a word that occurs several times, Enter, then `n` and `N` | Line numbers; the count shows, the matches are marked, the pane scrolls to each | all |
 | 14 | Press `e`, change a line, save and quit | The editor opens at the match's line; the preview shows the change | macOS, Linux |
-| 15 | Open a picture in the preview, press `+` twice, `l`, then `0` | It grows to 150%, moves right, then fits again | macOS, Linux |
+| 15 | Open a picture in the preview, press `+` twice, `l`, then `0` | It grows to 150% and 200% around its middle, moves right, then fits again | macOS, Linux |
 | 16 | Under Remote Control, ask from the Claude app for a picture and a Markdown file | Both arrive in the app; the terminal shows the picture once, with each name and size | macOS |
+| 17 | Open a picture with text near its bottom in the preview, click on that text, drag the picture, turn the wheel over it | The click zooms to 150% with the text in view; it follows the drag both ways and stops at its edges; the wheel moves it up and down; the hint row names click, drag and h j k l | macOS, Linux; in tmux too |
