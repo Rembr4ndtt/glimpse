@@ -257,7 +257,9 @@ let isSearched = false
 async function findFfmpeg($: EngineInterface) {
   if (isSearched || (await platform($)) === 'windows' || (await platform($)) === 'wsl') return
   const runs = (argv: string[]) => $.process.run(argv).then(r => r.exitCode === 0, () => false)
-  const [ffmpeg, ffprobe, rsvg] = await Promise.all([runs(['ffmpeg', '-version']), runs(['ffprobe', '-version']), runs(['rsvg-convert', '--version'])])
+  // rsvg-convert is for Linux: macOS draws SVG with sips.
+  const isLinux = (await platform($)) === 'linux'
+  const [ffmpeg, ffprobe, rsvg] = await Promise.all([runs(['ffmpeg', '-version']), runs(['ffprobe', '-version']), isLinux && runs(['rsvg-convert', '--version'])])
   await update($, hasFfmpeg, () => ffmpeg && ffprobe)
   await update($, hasRsvg, () => rsvg)
   isSearched = true
