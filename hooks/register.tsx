@@ -521,7 +521,7 @@ type Job =
   | { kind: 'edit'; path: string; line: number }
   | { kind: 'reveal' }
   | { kind: 'focus'; key: string }
-  | { kind: 'restore' }
+  | { kind: 'restore'; mark: number }
 type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void; edit: void; reveal: unknown; focus: unknown; restore: unknown }
 const jobs: { job: Job; done: (value: never) => void; fail: (why: unknown) => void }[] = []
 let wake: (() => void) | undefined
@@ -542,7 +542,7 @@ function work($: EngineInterface, job: Job): Promise<unknown> {
   if (job.kind === 'edit') return edit($, job.path, job.line)
   if (job.kind === 'reveal') return reveal($)
   if (job.kind === 'focus') return focusOn($, job.key)
-  if (job.kind === 'restore') return $.ui.scroll({ in: PANE, to: 'start' })
+  if (job.kind === 'restore') return $.ui.scroll({ in: PANE, to: { key: `scroll-at-${job.mark}` }, block: 'start' })
   return showPictures($, job.id, job.paths, job.budget)
 }
 async function serve($: EngineInterface) {
@@ -1058,11 +1058,11 @@ export function editorArgv(visual: string, editor: string, path: string, line: n
   const name = argv[0]!.split(/[\\/]/).pop()!.replace(/\.exe$/i, '')
   return [...argv, ...(line > 0 && /^(nano|vi|vim|nvim|emacs)$/.test(name) ? [`+${line}`] : []), path]
 }
-// Where each tab was left scrolled, by path: switching back finds it there, and a tab opened anew starts at its top. The
-// tab drawn last, and the place the next scroll is moved to instead, once.
+// Where each tab was left scrolled, by path: switching back finds it there, and a tab opened anew starts at its top. A
+// mod's own $.ui.scroll never reaches its ui.scroll hook, so the pane is scrolled to a mark drawn at that row instead.
 const tabScroll = new Map<string, number>()
 let shownTab = ''
-let restoreTo: number | undefined
+let scrollMark = { n: 0, row: 0 }
 // Scrolls the preview to the current match, drawn under a new key at each jump, once it is drawn.
 async function reveal($: EngineInterface) {
   return $.ui.scroll({ in: PANE, to: { key: `search-hit-${(await read($, searchAt)).jump}` }, block: 'center' })
@@ -1949,8 +1949,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
     if (!path) return <Text dimColor>Nothing to preview.</Text>
     if (path !== shownTab) {
       shownTab = path
-      restoreTo = tabScroll.get(path) ?? 0
-      void ask($, { kind: 'restore' }).catch(() => undefined)
+      scrollMark = { n: scrollMark.n + 1, row: tabScroll.get(path) ?? 0 }
+      void ask($, { kind: 'restore', mark: scrollMark.n }).catch(() => undefined)
     }
     const mtime = await look($, path)
     const name = (f: string) => f.split('/').pop() ?? f
@@ -2081,6 +2081,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
     }).then(async () => ((await read($, preview)).tabs.length ? undefined : $.ui.close({ id: PANE })))
     return (
       <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && !code && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
+        <Box key={`scroll-at-${scrollMark.n}`} position="absolute" top={scrollMark.row} width={1} height={1} />
         <Box flexDirection="row" flexWrap="wrap">
           {p.tabs.map((tab, i) => (
             <Box key={`tab-${i}-box`} flexDirection="row" marginRight={1}>
@@ -2188,14 +2189,12 @@ function track(id: string, at?: { first: number; last: number } | null) {
   // The preview's scrolls: each tab's place is kept, and a tab drawn anew is moved back to its own.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     // Over a zoomed picture taller than the pane, the wheel moves the picture in its window instead.
-    if (restoreTo === undefined && zoomView.isZoomable && zoomView.tallMax && e.by) {
+    if (zoomView.isZoomable && zoomView.tallMax && e.by) {
       void update($, zoomAt, at => ({ ...at, y: Math.max(0, Math.min(zoomView.tallMax, (at.y ?? 0) + e.by)) }))
       return next({ ...e, offset: 0 })
     }
-    const offset = restoreTo ?? e.offset
-    restoreTo = undefined
-    tabScroll.set(shownTab, offset)
-    return next({ ...e, offset })
+    tabScroll.set(shownTab, e.offset)
+    return next(e)
   })
 
   // Which element of the preview holds the keys: Esc leaves the search field before it closes the preview.
