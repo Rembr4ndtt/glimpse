@@ -94,6 +94,8 @@ Click a link to a Markdown file, a picture, a PDF, a video or an audio file in a
 
 A link to any other file, such as code, is left to Claude Code. In fullscreen, in a git repository and a window at least 110 columns wide, it shows the file beside the chat with line numbers.
 
+`/preview <path>` also opens code and other text files, such as `.py`, `.html`, `.json` or a `Makefile`, as plain text with line numbers. In those and in Markdown, `/` searches: type a word and press Enter for the first match, Enter again or `n` for the next one, `N` for the one before. Matches are marked whatever their case, and the count shows beside the field. While you search, Markdown shows its source. `e` opens the file in your terminal editor, at the current match where the editor allows it, and the preview shows your changes when you quit.
+
 Tables are fitted to the pane, check lists get real boxes, code gets the same frame and copy icon as in a reply, and links to files beside it open in a new tab.
 
 ![A Markdown plan opens beside the chat, updates when the file changes, and scrolls down to a table fitted to the pane](docs/markdown.gif)
@@ -128,7 +130,7 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 
 | Key | What it does |
 |---|---|
-| `Esc` | Close the preview |
+| `Esc` | Close the preview; in the search field, leave the field first |
 | `c` | Copy the path |
 | `p` | Show or hide the path |
 | `Shift+C` | Copy the picture itself (macOS, Linux) |
@@ -139,6 +141,9 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits; `[−]` and `[+]` beside its size do the same with the mouse |
 | `0` | Fit the picture to the preview again |
 | `h` `l`, `←` `→` | Move a zoomed picture left and right; `j` `k`, the arrows up and down and the wheel move it up and down |
+| `/` | Search a text or Markdown file |
+| `n` `N` | Next and previous match |
+| `e` | Edit the file in `$VISUAL`, else `$EDITOR`, else `nano` (not on Windows) |
 
 If the prompt has text in it, click the preview once before using a key other than `Esc`.
 
@@ -187,6 +192,7 @@ Run `/config` and set glimpse's **Palette**:
 - **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line when it turns on and one when it turns off: the reply may be read in the Claude app or on claude.ai, where files on your computer don't open, even when you typed the message at the terminal, so Claude sends every file with SendUserFile, which the terminal shows too. You can read them in [`register.tsx`](hooks/register.tsx) (`showing`, `REMOTE_ON`, `REMOTE_OFF`) and turn them off in `/config`.
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, glimpse reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
+- **Your editor:** `e` runs `$VISUAL`, else `$EDITOR`, else `nano`, on the file the preview shows, and nothing else. It never runs until you press it.
 - **Claude Code's settings file:** once per session, unless `CLAUDE_CODE_IMAGE_THUMBNAILS` is `0`, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where glimpse shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
