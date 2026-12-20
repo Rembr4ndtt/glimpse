@@ -1147,6 +1147,48 @@ test('a picture that failed to convert is tried again once its retry wait is ove
   await ui.unmount()
 })
 
+// Presses o in the preview on each path, on one platform; /a/run and /a/build.sh are executable.
+const pressOpen = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], platform: string, paths: string[]) => {
+  let tab = ''
+  const opened: string[][] = []
+  const toasts: string[] = []
+  const programs = ['/a/run', '/a/build.sh']
+  on('session.info', () => ({ value: { platform } as never }))
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: [tab], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }) as never)
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 50 } }) as never)
+  on('fs.read', () => ({ value: 'echo hi\n' }) as never)
+  on('ui.toast', (_, e) => { toasts.push((e as { text: string }).text); return { value: undefined } as never })
+  on('process.run', (_, e) => {
+    const argv = [...e.argv]
+    if (/^(open|xdg-open)$/.test(argv[0]!)) opened.push(argv)
+    const exitCode = argv[0] === 'test' ? (programs.includes(argv.at(-1)!) ? 0 : 1) : 0
+    return { value: { exitCode, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  for (const path of paths) {
+    tab = path
+    const pane = await $.ui.mount({
+      plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+      props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    })
+    await pane.press({ key: 'open' })
+    await pane.unmount()
+  }
+  return { opened, toasts }
+}
+
+test('o on a program in the preview shows it in Finder on macOS instead of starting it', async ($, on) => {
+  const { opened } = await pressOpen($, on, 'macos', ['/a/Tool.command', '/a/run', '/a/build.sh', '/a/notes.txt'])
+  expect(opened).toEqual([['open', '-R', '/a/Tool.command'], ['open', '-R', '/a/run'], ['open', '-R', '/a/build.sh'], ['open', '/a/notes.txt']])
+})
+
+test('o on a program in the preview never starts it on Linux', async ($, on) => {
+  const { opened, toasts } = await pressOpen($, on, 'linux', ['/a/run', '/a/notes.txt'])
+  expect(opened).toEqual([['xdg-open', '/a/notes.txt']])
+  expect(toasts.join()).toContain('/a/run')
+})
+
 const rowText = (r: { parts: { text: string }[] }) => r.parts.map(p => p.text).join('')
 
 test('a text file is laid out as numbered rows, wrapped to the pane, tabs as spaces', () => {
