@@ -2049,6 +2049,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
       ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
       ...has(isZoomable, 9, () => named('+/-', 'zoom')),
       ...has(isZoomable, 6, () => named('0', 'fit')),
+      // Fitted, a picture fills the preview's width or height, so any zoom in takes it past the edges.
+      ...has(isZoomable && stored.z > 1, 21, () => named('h j k l / wheel', 'move')),
       ...has(isText, 9, () => <Button key="search-open" plain hotkey="/" onPress={openSearch}><Text dimColor>search</Text></Button>),
       ...has(isText && !!sought.query, 7, () => <Button key="search-next" plain hotkey="n" onPress={() => jump(q => ({ ...q, at: q.at + 1, jump: q.jump + 1 }))}><Text dimColor>next</Text></Button>),
       ...has(isText && !!sought.query, 11, () => named('N', 'previous')),
