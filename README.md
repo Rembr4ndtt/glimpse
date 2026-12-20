@@ -50,6 +50,20 @@ sudo apt install librsvg2-bin    # SVG pictures (rsvg-convert), optional
 
 Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpeg draws an SVG that states its width and height; any other SVG stays a link.
 
+### Let Glimpse draw every picture
+
+Claude Code 2.1.346 and later draws its own small thumbnails, in fullscreen Ghostty and kitty, when that feature is on for your account. Glimpse then steps aside so nothing shows twice, and you get Claude Code's thumbnails, where a small screenshot can stay too small to read even when enlarged. To turn Claude Code's off and have Glimpse draw every picture, pasted and in replies, add this to `~/.claude/settings.json` and restart Claude Code:
+
+```json
+{
+  "env": {
+    "CLAUDE_CODE_IMAGE_THUMBNAILS": "0"
+  }
+}
+```
+
+If the file already has an `"env"` block, add the line inside it. Claude Code's "Image in clipboard" hint stays either way: it has no switch (measured on 2.1.353).
+
 ## What you get
 
 **The same reply, before and after.**
@@ -60,7 +74,7 @@ Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpe
 
 A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work; an SVG is drawn as large as its place, whatever size it says. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. Pictures that fit stand side by side. Click one to open it beside the chat, where `+` and `-` zoom it. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
 
-Where Claude Code draws its own thumbnails (see below), a picture Claude read earlier in the same answer already shows under the Read row, so the reply holds a link to it instead of a second copy.
+Where Claude Code draws its own thumbnails ([see above](#let-glimpse-draw-every-picture)), a picture Claude read earlier in the same answer already shows under the Read row, so the reply holds a link to it instead of a second copy.
 
 ![Claude answers with a chart drawn in the reply; its file name opens it beside the chat](docs/inline.gif)
 
@@ -80,7 +94,7 @@ A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, stat
 
 Paste or drop several pictures and check them before you send. Click one to open it beside the chat; `Shift+C` copies it.
 
-Claude Code 2.1.346 and later draws its own thumbnails in fullscreen Ghostty and kitty, tmux inside them included, when that feature is on for your account. There Glimpse leaves the thumbnails to it, so no picture shows twice. To have Glimpse draw every picture, pasted and in replies, set `CLAUDE_CODE_IMAGE_THUMBNAILS` to `0` under `"env"` in `settings.json`. Claude Code's "Image in clipboard" hint stays either way: it has no switch (measured on 2.1.353).
+Where Claude Code draws its own thumbnails (fullscreen Ghostty and kitty, tmux inside them included), Glimpse leaves them to it, unless you [let Glimpse draw every picture](#let-glimpse-draw-every-picture).
 
 ![Three pasted pictures show as thumbnails; one opens beside the chat and is copied](docs/thumbnails.gif)
 
