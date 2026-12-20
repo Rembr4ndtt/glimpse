@@ -962,19 +962,32 @@ function untabbed(line: string) {
   for (const [i, part] of line.replace(/[\0-\x08\x0b-\x1f\x7f]/g, '\uFFFD').split('\t').entries()) out += (i ? ' '.repeat(4 - (out.length % 4)) : '') + part
   return out
 }
-// Where a line breaks into rows of `width` cells: wide characters take two, marks none.
+// Where a line breaks into rows of `width` cells: after its last space that fits, else mid-word. Wide characters take two
+// cells, marks none.
 function breaks(line: string, width: number) {
   const ends: number[] = []
   let used = 0
   let at = 0
+  let start = 0
+  // Just after the row's last space, and the cells used up to there.
+  let space = -1
+  let usedThere = 0
   for (const ch of line) {
     const w = /[\p{M}\u200B-\u200F]/u.test(ch) ? 0 : WIDE.test(ch) ? 2 : 1
+    // A space that would pass the edge starts the next row itself.
+    if (used && used + w > width && ch !== ' ' && space > start) {
+      ends.push((start = space))
+      used -= usedThere
+      space = -1
+    }
     if (used && used + w > width) {
-      ends.push(at)
+      ends.push((start = at))
       used = 0
+      space = -1
     }
     used += w
     at += ch.length
+    if (ch === ' ') [space, usedThere] = [at, used]
   }
   ends.push(at)
   return ends
@@ -2041,7 +2054,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
         {sought.isOpen && (
           <Box flexDirection="row">
             <Box flexGrow={1}><Input key={field} label="/" placeholder={sought.query || 'search'} submitLabel="find" onSubmit={value => {
-              void jump(q => submitted(q, path, value)).then(() => (value ? undefined : later({ kind: 'focus', key: 'search-open' })))
+              // The keys leave the field, so n and N step through the matches; on the next-match button, Enter goes on too.
+              void jump(q => submitted(q, path, value)).then(async () => later({ kind: 'focus', key: (await read($, searchAt)).query ? 'search-next' : 'search-open' }))
             }} /></Box>
             {found && <Text dimColor>{` ${found}`}</Text>}
           </Box>
