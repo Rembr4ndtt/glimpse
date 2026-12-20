@@ -1045,7 +1045,8 @@ test('a picture that cannot be converted is its link, never an empty box, where 
     store.set(key, { value, version })
     return { value: { isSet: true, version } } as never
   })
-  on('clock.sleep', () => ({ value: undefined }) as never)
+  // Short waits are over at once; the 5 seconds before a failed picture is tried again are not.
+  on('clock.sleep', (_, e) => ((e as { ms: number }).ms >= 5000 ? new Promise(() => {}) : { value: undefined }) as never)
   on('clock.every', () => ({ value: undefined }) as never)
   on('command.register', () => ({ value: undefined }) as never)
   on('session.messages', () => ({ value: [] }) as never)
@@ -1076,6 +1077,51 @@ test('a picture that cannot be converted is its link, never an empty box, where 
   expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
   expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain('/a/bad.png')
   await ui.unmount()
+})
+
+test('a picture that failed to convert is tried again once its retry wait is over, where the terminal is sent file names', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  let fails = 1
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  // Every wait is over at once, the 5 seconds before a retry too.
+  on('clock.sleep', () => ({ value: undefined }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const done = (stdout = '', exitCode = 0) => ({ value: { exitCode, stdout, stderr: exitCode ? 'failed' : '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => {
+    const [name, ...args] = e.argv
+    if (name === 'printenv') return done(args[0] === 'TERM_PROGRAM' ? 'ghostty' : args[0] === 'TMPDIR' ? '/t' : '')
+    if (name === 'sh') return done('123')
+    if (name === 'sips' && args[0] === '-g') return done(args.filter(a => a.startsWith('/')).map(f => `${f}\n  pixelWidth: 2000\n  pixelHeight: 2000`).join('\n'))
+    // The first conversion fails, as when its temp folder was swept away; the next works.
+    if (args.includes('/a/once.png') && name === 'sips' && fails-- > 0) return done('', 1)
+    return done()
+  })
+  await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'g1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
+    props: { text: '![A](/a/good.png)\n\n![B](/a/once.png)', isFirstOfReply: true, onScreen: { first: 0, last: 30 } },
+  } as never)
+  let images = 0
+  for (let i = 0; i < 40 && images < 2; i++) {
+    await new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, 20))
+    const ui = await mount()
+    images = (await ui.findAll({ type: 'Image' })).length
+    await ui.unmount()
+  }
+  expect(fails).toBe(-1)
+  expect(images).toBe(2)
 })
 
 const rowText = (r: { parts: { text: string }[] }) => r.parts.map(p => p.text).join('')
