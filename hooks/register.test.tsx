@@ -500,6 +500,35 @@ test('an audio waveform is raised to fill its height, however quiet the file', a
   expect(waves[0]).toMatch(/^volume=52(\.0)?dB,showwavespic=/)
 })
 
+test('a small picture is drawn large enough to read: 40 columns at least in a reply, filling the preview', async ($, on) => {
+  const cell = { width: 16, height: 34 }
+  expect(inCells({ width: 220, height: 60 }, { width: 80, height: 40 }, cell, 40)).toEqual({ width: 40, height: 5 })
+  // Within the place still, and a large one is as before.
+  expect(inCells({ width: 40, height: 400 }, { width: 80, height: 40 }, cell, 40)).toEqual({ width: 8, height: 40 })
+  expect(inCells({ width: 1600, height: 900 }, { width: 80, height: 40 }, cell, 40)).toEqual(inCells({ width: 1600, height: 900 }, { width: 80, height: 40 }, cell))
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/tiny.png'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/a/tiny.png\n  pixelWidth: 220\n  pixelHeight: 60', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 500 } }) as never)
+  // The first 24 bytes of a 220 × 60 PNG.
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAANwAAAA8' } }) as never)
+  const reply = await $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'tiny', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: '![Toast](/a/tiny.png)', isFirstOfReply: true },
+  } as never)
+  expect((await reply.find({ type: 'Image' }))?.props).toMatchObject({ columns: 40 })
+  await reply.unmount()
+  const pane = await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
+  await pane.unmount()
+})
+
 test('a picture that may be see-through is never taken for an opaque one', () => {
   for (const name of ['rgb24', 'gray', 'gray16be', 'yuvj420p', 'yuv444p', 'bgr24']) expect(hasNoAlpha(name)).toBe(true)
   for (const name of ['rgba', 'bgra', 'rgba64be', 'ya8', 'yuva420p', 'gbrap', 'pal8', '']) expect(hasNoAlpha(name)).toBe(false)
