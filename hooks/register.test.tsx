@@ -1078,6 +1078,26 @@ test('a code file opens in the preview as numbered text, with search and edit ke
   await pane.unmount()
 })
 
+test('the preview reads a text file once per save, not on every scroll step', async ($, on) => {
+  let reads = 0
+  let mtimeMs = 1
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/w/app.py'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }) as never)
+  on('fs.stat', () => ({ value: { mtimeMs, size: 50 } }) as never)
+  on('fs.read', () => { reads++; return { value: 'import os\n' } as never })
+  const draw = async (offset: number) => (await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset, bodyRows: 30 }, view: {} },
+  })).unmount()
+  for (const offset of [0, 1, 2]) await draw(offset)
+  expect(reads).toBe(1)
+  mtimeMs = 2
+  await draw(3)
+  expect(reads).toBe(2)
+})
+
 test('an open search puts a field in the header, counts the matches and marks them', async ($, on) => {
   const { pane, store } = await textPane($, on, { path: '/w/app.py', query: 'hi', at: 1, isOpen: true, jump: 3 }, [], [])
   // Empty, with the keyword dim in it: Enter goes on to the next match, typing starts a new keyword.
