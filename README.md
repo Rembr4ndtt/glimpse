@@ -16,7 +16,7 @@
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-In Claude Code, everything that isn't text arrives as text. The chart Claude made is a path to a PNG, a mermaid diagram is its source, and the screenshot you just pasted is `[Image #1]`. Read the same chat on your phone and a picture is a card that never loads.
+In Claude Code, everything that isn't text arrives as text. The chart Claude made is a path to a PNG, a mermaid diagram is its source, and the screenshot you just pasted is `[Image #1]`.
 
 Glimpse puts those in front of you. The chart is drawn in the reply, the diagram in box lines, and your pasted pictures above the prompt. Click a file Claude links and it opens beside the chat. Under Remote Control, every file Claude shows reaches your phone too.
 
