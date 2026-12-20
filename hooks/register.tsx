@@ -763,7 +763,7 @@ const ownPastes = new Set<string>()
 // One drop or paste of several files gives them in order; Claude Code may number them in one change or one by one.
 let queue: string[] = []
 let queuedAt = 0
-async function nextPicture($: EngineInterface, n: number) {
+export async function nextPicture($: EngineInterface, n: number) {
   if (!queue.length || Date.now() - queuedAt > 3000) {
     const to = `${await temp($)}/paste-${Date.now()}-${n}.png`
     const r = await $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_READ, to])

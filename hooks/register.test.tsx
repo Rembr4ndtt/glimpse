@@ -1,6 +1,6 @@
 import { expect, test, type TestBody } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
+import { blocks, diagram, nextPicture, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -192,6 +192,27 @@ test('pictures in the draft are drawn above the prompt, one per image', async ($
   expect((await ui.find({ type: 'Text', text: /#1/ }))?.text).toBe('#1')
   expect((await ui.find({ type: 'Text', text: /#2/ }))?.text).toBe('#2')
   await ui.unmount()
+})
+
+test('a pasted picture is the file Claude Code keeps for its number, and the clipboard is read only without one', async () => {
+  const ran: string[][] = []
+  let isKept = true
+  const kept = '/tmp/claude-501/-w-app/b0e7c2d4-1111-4222-8333-444455556666/images/3.png'
+  // The kit raises no prompt.change, so the lookup runs on its own, on a stand-in for the engine.
+  const $ = {
+    session: { info: async () => ({ platform: 'macos' }), id: async () => 'b0e7c2d4-1111-4222-8333-444455556666' },
+    process: { run: async (argv: string[]) => {
+      ran.push(argv)
+      const stdout = argv[0] === 'sh' && argv.at(-1) === '3' && isKept ? `${kept}\n` : argv[0] === 'printenv' ? '/T/' : ''
+      return { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false }
+    } },
+  } as never
+  expect(await nextPicture($, 3)).toBe(kept)
+  expect(ran.filter(c => c[0] === 'osascript')).toEqual([])
+  // Not kept, as by an older Claude Code: the clipboard is read.
+  isKept = false
+  await nextPicture($, 3)
+  expect(ran.filter(c => c[0] === 'osascript').length).toBe(1)
 })
 
 test('the picture script keeps its escapes, so osascript can parse it', () => {
