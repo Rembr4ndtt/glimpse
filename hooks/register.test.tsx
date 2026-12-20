@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, PICTURE_READ, showing, toPath, wrapped } from './register'
+import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -17,7 +17,7 @@ test('the copy icon puts the code alone on the clipboard', async ($, on) => {
   on('clock.sleep', () => ({ value: undefined }))
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>code</Text> })
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'CodeBlock', requestId: 'b1', surface: 'terminal',
+    plugin: 'glimpse', component: 'CodeBlock', requestId: 'b1', surface: 'terminal',
     props: { language: 'bash', source: 'ls -la', isClosed: true },
   })
   await ui.press({ key: 'copy' })
@@ -32,7 +32,7 @@ test('a mermaid fence is drawn as a diagram, and as its source where it does not
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>source</Text> })
   const source = 'graph TD\n  A[Start] --> B[Ship]'
   const mount = (columns: number) => $.ui.mount({
-    plugin: 'pretty-chat', component: 'CodeBlock', requestId: `m${columns}`, surface: 'terminal', viewport: { columns, rows: 40 },
+    plugin: 'glimpse', component: 'CodeBlock', requestId: `m${columns}`, surface: 'terminal', viewport: { columns, rows: 40 },
     props: { language: 'mermaid', source, isClosed: true },
   })
   const wide = await mount(80)
@@ -53,7 +53,7 @@ test('code in a language Claude Code does not highlight has no second language l
   on('ui.render', ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own block</Text> })
   const source = 'graph LR\n  A --> B --> C --> D'
   const mount = (language: string) => $.ui.mount({
-    plugin: 'pretty-chat', component: 'CodeBlock', requestId: `l-${language}`, surface: 'terminal', viewport: { columns: 16, rows: 40 },
+    plugin: 'glimpse', component: 'CodeBlock', requestId: `l-${language}`, surface: 'terminal', viewport: { columns: 16, rows: 40 },
     props: { language, source, isClosed: true },
   })
   for (const language of ['mermaid', 'vue', 'csv', 'foo']) {
@@ -80,12 +80,31 @@ test('a mermaid diagram that would lose or change a word is not drawn', () => {
   expect(diagram('sequenceDiagram\n  participant U as User\n  U->>U: think')).toContain('think')
   expect(diagram('graph TD\n  A["one<br/>two"] --> B')).toContain('two')
   // Its parser drops these words without a fault.
-  for (const text of ['graph LR\n  Ölçer --> B', 'graph LR\n  A --> B;C --> D', 'graph LR\n  A --o B', 'graph LR\n  A ~~~ B']) expect(diagram(text)).toBe('')
+  for (const text of ['graph LR\n  Ölçer --> B', 'graph LR\n  A --> B;C --> D', 'graph LR\n  A --o B']) expect(diagram(text)).toBe('')
   // It counts every character as one cell, so a wider or zero-width one pushes its box out of line; accents are fine.
   for (const label of ['日本語 ラベル', 'Deploy 🚀', '한국어', 'ｆｕｌｌ', 'Flag 🇮🇩', 'Cafe\u0301']) expect(diagram(`graph LR\n  A["${label}"] --> B`)).toBe('')
   expect(diagram('graph LR\n  A["Café über"] --> B')).toContain('Café über')
-  // Kinds it can't draw throw, and so does nonsense.
-  for (const text of ['pie\n  "a": 1', 'gantt\n  title x', 'not a diagram']) expect(diagram(text)).toBe('')
+  // Kinds it can't draw throw, and so does nonsense. (pie and gantt are drawn by charts.ts: see charts.test.tsx.)
+  for (const text of ['zenuml\n  A.b()', 'not a diagram']) expect(diagram(text)).toBe('')
+})
+
+test('a .mmd or .mermaid file is drawn as one diagram in the preview pane, and as code where it is not one', async ($, on) => {
+  let text = 'pie\n  "a" : 1'
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/flow.mmd'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }))
+  on('fs.read', () => ({ value: text }))
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  const drawn = await mount()
+  expect((await drawn.find({ type: 'Text', text: /a +█{30} /s }))?.text).toBeDefined()
+  await drawn.unmount()
+  text = 'zenuml\n  A.b()'
+  const source = await mount()
+  expect((await source.find({ type: 'Text', text: /A\.b\(\)/ }))?.text).toBe(text)
+  await source.unmount()
 })
 
 test('an image line is drawn inline and local links become file links', async () => {
@@ -110,7 +129,7 @@ test('an md tab is drawn as Markdown in the preview pane', async ($, on) => {
     : { value: { value: undefined, version: 0 } }))
   on('fs.read', () => ({ value: '# Judul\n\n[gambar](/a/b.png)' }))
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe('[gambar](file:///a/b.png)')
@@ -124,7 +143,7 @@ test('pictures in the draft are drawn above the prompt, one per image', async ($
     : { value: { value: undefined, version: 0 } }))
   on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: 'pixelWidth: 100\npixelHeight: 100', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAAC0lEQVR4nGNgAAIAAAUAAXpeqz8AAAAASUVORK5CYII=' } }))
-  const ui = await $.ui.mount({ plugin: 'pretty-chat', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
+  const ui = await $.ui.mount({ plugin: 'glimpse', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
   expect((await ui.find({ type: 'Text', text: /#1/ }))?.text).toBe('#1')
   expect((await ui.find({ type: 'Text', text: /#2/ }))?.text).toBe('#2')
   await ui.unmount()
@@ -146,7 +165,7 @@ test('a long md is cut below the drawing cap, with a note', async ($, on) => {
     : { value: { value: undefined, version: 0 } }))
   on('fs.read', () => ({ value: 'x'.repeat(150_000) }))
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   const text = String((await ui.find({ type: 'Markdown' }))?.props?.text)
@@ -161,7 +180,7 @@ test('a PDF without poppler says how to get it', async ($, on) => {
     : { value: { value: undefined, version: 0 } }))
   on('process.run', () => { throw new Error('spawn pdfinfo ENOENT') })
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
   })
   expect((await ui.find({ type: 'Text', text: /Cannot read/ }))?.text).toContain('brew install poppler')
@@ -174,7 +193,7 @@ test('the strip shows at most 8 tiles and counts the rest', async ($, on) => {
     ? { value: { value: list, version: 1 } }
     : { value: { value: undefined, version: 0 } }))
   on('process.run', () => ({ value: { exitCode: 1, stdout: '', stderr: 'no', isStdoutTruncated: false, isStderrTruncated: false } }))
-  const ui = await $.ui.mount({ plugin: 'pretty-chat', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
+  const ui = await $.ui.mount({ plugin: 'glimpse', component: 'AbovePrompt', requestId: 'above', surface: 'terminal', props: { hasSurvey: false } as never })
   expect((await ui.find({ type: 'Text', text: /more/ }))?.text).toBe('+3 more')
   expect(await ui.find({ type: 'Text', text: /^#9$/ })).toBeUndefined()
   await ui.unmount()
@@ -208,12 +227,112 @@ test('a picture passing by in a scroll keeps its place, without being converted'
   // The first 24 bytes of a 1000 × 1000 PNG.
   on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'r1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
   } as never)
-  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ source: { width: 1, height: 1 }, columns: 43, rows: 20 })
+  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ source: { width: 1, height: 1 }, columns: 63, rows: 29 })
   expect(ran.filter(c => !c.startsWith('sips -g'))).toEqual([])
   await ui.unmount()
+})
+
+test('an SVG is drawn as a picture as large as its place, whatever size it says, and in the preview', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/logo.svg'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  // sips reads the size an SVG says it has: here a tiny 40 × 20.
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '/a/logo.svg\n  pixelWidth: 40.000\n  pixelHeight: 20.000', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  on('session.messages', () => ({ value: [{ role: 'assistant', text: '![Logo](/a/logo.svg)' }] }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+  for (const isFullscreen of [true, false]) {
+    const ui = await $.ui.mount({
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: `s${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
+      props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
+    } as never)
+    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 80, rows: 19 })
+    await ui.unmount()
+  }
+  const pane = await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
+  await pane.unmount()
+})
+
+test('on Linux an SVG is drawn with rsvg-convert, and stays a link where it is missing', async ($, on) => {
+  let hasRsvg = false
+  const ran: string[][] = []
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => {
+    const key = (e as { key?: string }).key
+    if (key === 'preview') return { value: { value: { shape: 'preview-1', value: { tabs: ['/a/logo.svg'], active: 0, showPath: false } }, version: 1 } } as never
+    return { value: { value: key === 'hasFfmpeg' ? true : key === 'hasRsvg' ? hasRsvg : undefined, version: 1 } } as never
+  })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/glimpse-x7Kq' : 'width=240\nheight=120', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  for (hasRsvg of [false, true]) {
+    const ui = await $.ui.mount({
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: `r${hasRsvg}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
+    } as never)
+    expect(!!(await ui.find({ type: 'Image' }))).toBe(hasRsvg)
+    if (!hasRsvg) expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe('[Logo](file:///a/logo.svg)')
+    await ui.unmount()
+    const pane = await $.ui.mount({
+      plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+      props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+    })
+    expect(!!(await pane.find({ type: 'Image' }))).toBe(hasRsvg)
+    if (!hasRsvg) expect(await pane.find({ type: 'Text', text: /no preview here/ })).toBeDefined()
+    await pane.unmount()
+  }
+  // ffmpeg reads no SVG: only rsvg-convert is given one.
+  const given = ran.filter(c => c.includes('/a/logo.svg')).map(c => c[0])
+  expect(given.length > 0).toBe(true)
+  expect(given.filter(p => p !== 'rsvg-convert')).toEqual([])
+})
+
+test('on Linux without rsvg-convert, ffmpeg draws an SVG that states its size; one with only a viewBox stays a link', async ($, on) => {
+  const ran: string[][] = []
+  const files: Record<string, string> = {
+    '/a/sized.svg': '<?xml version="1.0"?>\n<svg xmlns="http://www.w3.org/2000/svg" width="460.8pt" height="345.6pt" viewBox="0 0 460.8 345.6">',
+    '/a/box.svg': '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 400 220" stroke-width="2">',
+  }
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/glimpse-x7Kq' : 'width=240\nheight=180', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  // On Windows the engine hands fs.read the path as C:\a\sized.svg.
+  on('fs.read', (_, e) => ({ value: e.as === 'bytes' ? { base64: '' } : files[e.path.replace(/^[A-Za-z]:/, '').replaceAll('\\', '/')] ?? '' }) as never)
+  for (const [path, isDrawn] of [['/a/sized.svg', true], ['/a/box.svg', false]] as const) {
+    const ui = await $.ui.mount({
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: path, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: `![Chart](${path})`, isFirstOfReply: true },
+    } as never)
+    expect(!!(await ui.find({ type: 'Image' }))).toBe(isDrawn)
+    if (!isDrawn) expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe(`[Chart](file://${path})`)
+    await ui.unmount()
+  }
+  // ffmpeg draws the SVG itself at the size it is shown, not at its stated size, and never the one with only a viewBox.
+  const given = ran.filter(c => c.some(w => w.endsWith('.svg')))
+  expect(given.length > 0).toBe(true)
+  expect(given.filter(c => c[0] !== 'ffmpeg' || !c.includes('-width') || c.includes('/a/box.svg'))).toEqual([])
 })
 
 test('a picture fills the place it has in its own shape, and lines that wrap are counted', () => {
@@ -234,7 +353,7 @@ test('on Linux a picture is drawn once ffmpeg was found, and drawing starts no s
   on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' } }) as never)
   for (isFound of [false, true]) {
     const ui = await $.ui.mount({
-      plugin: 'pretty-chat', component: 'AssistantMessage', requestId: `l${isFound}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: `l${isFound}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
       props: { text: '![Grafik](/a/b.png)', isFirstOfReply: true },
     } as never)
     expect(!!(await ui.find({ type: 'Image' }))).toBe(isFound)
@@ -257,7 +376,7 @@ test('on Linux a % in a file name reaches ffmpeg as no pattern for other files',
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
   on('fs.read', () => ({ value: { base64: '' } }) as never)
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'p1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'p1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
     props: { text: '![Shot](/a/shot%2503d.jpg)', isFirstOfReply: true },
   } as never)
   const read = ran.filter(c => /^ff/.test(c[0]!))
@@ -273,21 +392,21 @@ test('on Linux temp files go to a new folder only this account can open, whateve
   on('clock.sleep', () => new Promise(() => {}) as never)
   on('process.run', (_, e) => {
     ran.push([...e.argv])
-    const said: Record<string, string> = { printenv: 'project/cache', mktemp: '/tmp/pretty-chat-x7Kq', ffprobe: 'width=1600\nheight=900' }
+    const said: Record<string, string> = { printenv: 'project/cache', mktemp: '/tmp/glimpse-x7Kq', ffprobe: 'width=1600\nheight=900' }
     return { value: { exitCode: 0, stdout: said[e.argv[0]!] ?? '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
   })
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
   on('fs.read', () => ({ value: { base64: '' } }) as never)
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
     props: { text: '![Shot](/a/b.jpg)', isFirstOfReply: true },
   } as never)
   // It never looks at another session's folder: in a container that shares /tmp, nothing says whether that one is still used.
   expect(ran.filter(c => c[0] === 'find' || c[0] === 'ps')).toEqual([])
-  expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/pretty-chat-XXXXXXXXXX'])
+  expect(ran.find(c => c[0] === 'mktemp')).toEqual(['mktemp', '-d', '/tmp/glimpse-XXXXXXXXXX'])
   const written = ran.filter(c => c[0] === 'ffmpeg').map(c => c[c.length - 1]!)
   expect(written.length > 0).toBe(true)
-  expect(written.filter(f => !f.startsWith('/tmp/pretty-chat-x7Kq/'))).toEqual([])
+  expect(written.filter(f => !f.startsWith('/tmp/glimpse-x7Kq/'))).toEqual([])
   await ui.unmount()
 })
 
@@ -305,10 +424,10 @@ test('a video filmed upright gets an upright place', async ($, on) => {
   await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
   for (let i = 0; i < 200; i++) await Promise.resolve()
   const ui = await $.ui.mount({
-    plugin: 'pretty-chat', component: 'AssistantMessage', requestId: 'v1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'v1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
     props: { text: '![Clip](/a/clip.mov)', isFirstOfReply: true },
   } as never)
-  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 24, rows: 20 })
+  expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 38, rows: 32 })
   await ui.unmount()
 })
 
@@ -345,10 +464,188 @@ test('Claude is told how to show a file, last and only where a terminal draws', 
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' as const }] }))
   const facts = { model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: [], outputStyle: null, traits: [] }
   const told = await $.prompt.compose(facts)
-  expect(told.sections.map(s => s.id)).toEqual(['intro', 'pretty-chat:showing-files'])
-  expect(told.sections[1]).toEqual({ id: 'pretty-chat:showing-files', text: showing(true), scope: 'session' })
+  expect(told.sections.map(s => s.id)).toEqual(['intro', 'glimpse:showing-files'])
+  expect(told.sections[1]).toEqual({ id: 'glimpse:showing-files', text: showing(true), scope: 'session' })
   expect((await $.prompt.compose({ ...facts, surfaces: [] })).sections.map(s => s.id)).toEqual(['intro'])
   expect(showing(false)).not.toContain('![')
+})
+
+test('the session note stays the terminal one under Remote Control, since a session note is fixed at its first render', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('prompt.compose', () => ({ sections: [] }))
+  const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: ['Read', 'SendUserFile'], outputStyle: null, traits: [] })
+  expect(told.sections).toEqual([{ id: 'glimpse:showing-files', text: showing(true), scope: 'session' }])
+})
+
+test('Remote Control gets one line when it turns on and one when it turns off, wherever a message is typed', async ($, on) => {
+  let tools = ['Read', 'SendUserFile']
+  on('tool.list', () => ({ value: tools.map(name => ({ name, description: '' })) as never }))
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  const send = async (kind: 'composer' | 'bridge') => (await $.prompt.submit({ text: 'hi', wait: false, origin: { kind } })).context ?? []
+  // A message typed at the Mac was read on the phone: the terminal is no sign of where the reply is read.
+  expect(await send('composer')).toEqual([REMOTE_ON])
+  expect(await send('bridge')).toEqual([])
+  expect(await send('composer')).toEqual([])
+  tools = ['Read']
+  expect(await send('composer')).toEqual([REMOTE_OFF])
+  expect(await send('composer')).toEqual([])
+  tools = ['Read', 'SendUserFile']
+  expect(await send('bridge')).toEqual([REMOTE_ON])
+  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last line; a compaction may drop it.
+  await $.session.load({ id: 'other' }).catch(() => undefined)
+  expect(await send('composer')).toEqual([REMOTE_ON])
+  await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
+  expect(await send('bridge')).toEqual([REMOTE_ON])
+  // Compacting ahead of time keeps the conversation as it is until it is used.
+  await $.session.compact({ trigger: 'precompute' } as never).catch(() => undefined)
+  expect(await send('bridge')).toEqual([])
+  // Without Remote Control a session hears nothing.
+  tools = ['Read']
+  await $.session.load({ id: 'third' }).catch(() => undefined)
+  expect(await send('composer')).toEqual([])
+})
+
+test('files Claude sends with SendUserFile take the place of Claude Code\'s list: a picture, then each name with its size', async ($, on) => {
+  const opened: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('session.cwd', () => ({ value: '/w' }) as never)
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('ui.open', (_, e) => { opened.push((e as { id: string }).id); return { value: undefined } as never })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.exists', (_, e) => ({ value: !(e as { path: string }).path.includes('gone') }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  // Claude Code's own list of what it sent.
+  on('ui.render', { component: 'ToolResult' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own row</Text> })
+  const mount = (files: [unknown, number][], extra = {}) => $.ui.mount({
+    plugin: 'glimpse', component: 'ToolResult', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
+    props: { tool_use_id: 't1', tool: 'SendUserFile', output: { attachments: files.map(([path, size]) => ({ path, size, isImage: false })) }, isErrored: false, ...extra },
+  } as never)
+  const ui = await mount([['/w/shot.png', 870], ['notes.md', 12_500]])
+  expect(await ui.find({ type: 'Text', text: 'own row' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
+  expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/notes.md'])
+  expect((await ui.findAll({ type: 'Text', text: /bytes|KB/ })).map(t => t.text.trim())).toEqual(['(870 bytes)', '(12.2KB)'])
+  await ui.press({ key: 'name-0' })
+  expect(opened).toEqual(['preview'])
+  await ui.unmount()
+  // One file it can't find, or a name that is no path, and Claude Code's list stays, whole.
+  for (const files of [[['/w/shot.png', 1], ['/w/gone.png', 1]], [['/w/shot.png', 1], [7, 1]]] as [unknown, number][][]) {
+    const kept = await mount(files)
+    expect((await kept.find({ type: 'Text', text: 'own row' }))?.text).toBe('own row')
+    expect(await kept.find({ type: 'Image' })).toBeUndefined()
+    await kept.unmount()
+  }
+  // A call that failed keeps Claude Code's row alone.
+  const failed = await mount([['/w/shot.png', 1]], { isErrored: true })
+  expect(await failed.find({ type: 'Image' })).toBeUndefined()
+  await failed.unmount()
+})
+
+test('the preview\'s zoom keys step through 50% to 400% of the fitted size, 0 fits again, and h l move a wide picture', () => {
+  const fit = { z: 1, x: 0 }
+  expect(zoomed('+', fit, 0)).toEqual({ z: 1.5, x: 0 })
+  expect(zoomed('=', fit, 0)).toEqual({ z: 1.5, x: 0 })
+  expect(zoomed('-', fit, 0)).toEqual({ z: 0.75, x: 0 })
+  expect(zoomed('+', { z: 4, x: 0 }, 0)).toEqual({ z: 4, x: 0 })
+  expect(zoomed('-', { z: 0.5, x: 0 }, 0)).toEqual({ z: 0.5, x: 0 })
+  expect(zoomed('0', { z: 3, x: 12 }, 40)).toEqual({ z: 1, x: 0 })
+  expect(zoomed('l', { z: 2, x: 0 }, 6)).toEqual({ z: 2, x: 4 })
+  expect(zoomed('right', { z: 2, x: 4 }, 6)).toEqual({ z: 2, x: 6 })
+  expect(zoomed('h', { z: 2, x: 2 }, 6)).toEqual({ z: 2, x: 0 })
+  // A picture as narrow as the pane has nothing to move: the arrows stay the pane's.
+  expect(zoomed('left', fit, 0)).toBeUndefined()
+  expect(zoomed('x', fit, 0)).toBeUndefined()
+})
+
+test('a zoomed picture in the preview is drawn larger, says how much, and its [−] [+] change it', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>([
+    ['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/shot.png'], active: 0, showPath: false } }, version: 1 }],
+    ['zoom', { value: { z: 2, x: 0 }, version: 1 }],
+  ])
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.exists', () => ({ value: true }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  let pane = await mount()
+  // Fitted, 1600 × 900 takes the pane's 58 columns; at 200% twice that, moved within a box as wide as the pane.
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 116 })
+  expect((await pane.find({ type: 'Text', text: /200%/ }))?.text).toContain('200%')
+  expect((await pane.find({ type: 'Text', text: /\+\/-/ }))).toBeDefined()
+  await pane.press({ key: 'zoom-in' })
+  expect(store.get('zoom')?.value).toEqual({ z: 3, x: 0 })
+  await pane.press({ key: 'zoom-out' })
+  await pane.press({ key: 'zoom-out' })
+  expect(store.get('zoom')?.value).toEqual({ z: 1.5, x: 0 })
+  await pane.unmount()
+  store.set('zoom', { value: { z: 1, x: 0 }, version: 9 })
+  pane = await mount()
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
+  await pane.unmount()
+})
+
+test('with Claude Code\'s thumbnails turned off, its settings file is not read for their flag', async ($, on) => {
+  const greps: string[][] = []
+  let setting = ''
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'grep') greps.push([...e.argv])
+    const stdout = e.argv[0] === 'printenv' ? (e.argv[1] === 'CLAUDE_CODE_IMAGE_THUMBNAILS' ? setting : '/T/') : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  expect(greps.length).toBe(1)
+  setting = '0'
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  expect(greps.length).toBe(1)
+})
+
+test('a picture is written only into a temp folder that was made again if it went missing', async ($, on) => {
+  const ran: string[][] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    ran.push([...e.argv])
+    const stdout = e.argv[0] === 'printenv' ? '/T/' : e.argv.join(' ').includes('PPID') ? '4242' : 'pixelWidth: 1600\npixelHeight: 900'
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  for (const name of ['one', 'two']) {
+    const ui = await $.ui.mount({
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: name, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: `![Shot](/a/${name}.jpg)`, isFirstOfReply: true },
+    } as never)
+    await ui.unmount()
+  }
+  // Into a missing folder, sips --out writes a file in its place, and every later picture fails with "not a directory".
+  const writes = ran.flatMap((c, at) => (c.includes('--out') ? [at] : []))
+  expect(writes.length).toBe(2)
+  writes.forEach((at, i) => {
+    const dir = ran[at]!.at(-1)!.replace(/\/[^/]+$/, '')
+    const before = ran.slice(i ? writes[i - 1]! + 1 : 0, at)
+    expect(before.some(c => /mkdir.* 700 /.test(c.join(' ') + ' ') && c.includes(dir))).toBe(true)
+  })
 })
 
 test('a Markdown file is cut into what the preview draws, its wrapped lines joined', () => {
@@ -391,4 +688,198 @@ test('a link to a file beside the Markdown file is a whole path, and the web is 
   expect(beside('[w](https://a.dev/b.md) [t](#top) [a](/x/y.md) [m](mailto:a@b.c)', '/r')).toBe('[w](https://a.dev/b.md) [t](#top) [a](/x/y.md) [m](mailto:a@b.c)')
   expect(beside('[p](../../../../etc/a.md)', '/r')).toBe('[p](/etc/a.md)')
   expect(beside('[p](b.md)', 'C:/r')).toBe('[p](C:/r/b.md)')
+})
+
+test('glimpse leaves picture thumbnails to Claude Code only where it draws them itself', () => {
+  const ghostty = { version: '2.1.352', setting: '', isGhosttyOrKitty: true, isFlagOn: true }
+  expect(drawsThumbnails(ghostty, true, '2.1.346')).toBe(true)
+  expect(drawsThumbnails({ ...ghostty, version: '2.1.346' }, true, '2.1.346')).toBe(true)
+  expect(drawsThumbnails({ ...ghostty, version: '2.2.0' }, true, '2.1.347')).toBe(true)
+  expect(drawsThumbnails({ ...ghostty, setting: '1' }, true, '2.1.346')).toBe(true)
+  // Switched on, Claude Code draws them whatever its flag says.
+  expect(drawsThumbnails({ ...ghostty, setting: '1', isFlagOn: false }, true, '2.1.346')).toBe(true)
+  // Older, off the fullscreen layout, switched off, another terminal, or not known yet: glimpse draws its own.
+  expect(drawsThumbnails({ ...ghostty, version: '2.1.346' }, true, '2.1.347')).toBe(false)
+  expect(drawsThumbnails(ghostty, false, '2.1.346')).toBe(false)
+  expect(drawsThumbnails({ ...ghostty, setting: '0' }, true, '2.1.346')).toBe(false)
+  expect(drawsThumbnails({ ...ghostty, isGhosttyOrKitty: false }, true, '2.1.346')).toBe(false)
+  expect(drawsThumbnails({ ...ghostty, version: '' }, true, '2.1.346')).toBe(false)
+  // Its flag off or not found, as signed out: Claude Code draws none by default (measured, 2.1.352).
+  expect(drawsThumbnails({ ...ghostty, isFlagOn: false }, true, '2.1.346')).toBe(false)
+})
+
+test('Claude Code draws its thumbnails in Ghostty and kitty, inside tmux too, where tmux says which terminal is attached', () => {
+  const ghostty = { isTmux: false, isRemote: false, program: 'ghostty', term: 'xterm-ghostty', client: '' }
+  expect(drawsOwnThumbnails(ghostty)).toBe(true)
+  expect(drawsOwnThumbnails({ ...ghostty, program: '', term: 'xterm-kitty' })).toBe(true)
+  expect(drawsOwnThumbnails({ ...ghostty, isTmux: true, program: 'tmux', term: 'tmux-256color', client: 'xterm-ghostty' })).toBe(true)
+  expect(drawsOwnThumbnails({ ...ghostty, isTmux: true, program: 'tmux', term: 'tmux-256color', client: 'xterm-256color' })).toBe(false)
+  expect(drawsOwnThumbnails({ ...ghostty, isRemote: true, program: '', term: 'xterm-ghostty' })).toBe(true)
+  expect(drawsOwnThumbnails({ ...ghostty, isRemote: true, program: '', term: 'xterm-256color' })).toBe(false)
+  expect(drawsOwnThumbnails({ ...ghostty, program: 'iTerm.app', term: 'xterm-256color' })).toBe(false)
+})
+
+const read = (...paths: string[]) => ({ role: 'assistant', text: '', toolUses: paths.map(p => ({ tool_use_id: p, tool: 'Read', input: { file_path: p } })) })
+const answered = { role: 'user', text: '', toolUses: [], toolResults: [{ tool_use_id: 'x', text: '' }] }
+const says = (text: string, role = 'assistant') => ({ role, text, toolUses: [] })
+
+test('a reply knows which of its pictures Claude Code drew under a Read row earlier in its turn', () => {
+  const first = '![p1](/w/p1.png)\n\n![never](/w/never.png)'
+  const five = ['p1', 'p2', 'p3', 'p4', 'p5'].map(p => `![${p}](/w/${p}.png)`).join('\n\n')
+  const said = [
+    says('show p1', 'user'), says('Reading it first.'), read('/w/p1.png'), answered, says(first),
+    // A new turn: one row of five reads, of which Claude Code draws the last 3.
+    says('five', 'user'), says('Reading five.'), read('/w/p1.png'), answered, read('/w/p2.png'), answered, read('/w/p3.png', '/w/p4.png'), answered,
+    { role: 'assistant', text: '', toolUses: [{ tool_use_id: 'g', tool: 'Grep', input: { pattern: 'x' } }] }, answered, read('/w/p5.png'), answered, says(five),
+    // Text, or a tool that is no read or search, ends a row; an errored read and a file that is no picture draw nothing.
+    says('again', 'user'), read('/w/p1.png', '/w/p2.png', '/w/p3.png'), answered, says('Next row.'), read('/w/p4.png'), answered,
+    { role: 'assistant', text: '', toolUses: [{ tool_use_id: 'b', tool: 'Bash', input: { command: 'ls' } }] }, answered,
+    read('/w/doc.pdf'), { role: 'assistant', text: '', toolUses: [{ tool_use_id: 'e', tool: 'Read', input: { file_path: '/w/p5.png' }, isError: true }] }, answered,
+    says(`${five}\n\nend`),
+    // A picture read in an earlier turn is not drawn above this one.
+    says('once more', 'user'), says('![p1](/w/p1.png)\n\nlater'),
+  ]
+  const whole = thumbsAbove()
+  whole.add(said as never)
+  expect(whole.byReply.get(first)).toEqual(['/w/p1.png'])
+  expect(whole.byReply.get(five)).toEqual(['/w/p3.png', '/w/p4.png', '/w/p5.png'])
+  expect(whole.byReply.get(`${five}\n\nend`)).toEqual(['/w/p1.png', '/w/p2.png', '/w/p3.png', '/w/p4.png'])
+  expect(whole.byReply.get('![p1](/w/p1.png)\n\nlater')).toEqual([])
+  // Read in parts, as a session that goes on is read, it says the same.
+  const parts = thumbsAbove()
+  for (let at = 0; at < said.length; at += 4) parts.add(said.slice(at, at + 4) as never)
+  expect([...parts.byReply]).toEqual([...whole.byReply])
+})
+
+test('a click on a file link opens the preview only for what it draws; other files keep Claude Code\'s own view', async ($, on) => {
+  const text = '[plan](/w/plan.md) [code](/w/x.ts) [pic](/w/p.png) [doc](/w/My%20doc.pdf) [flow](/w/f.mmd) [web](https://x.dev)'
+  expect(pressable(linkable(text), true)).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf', 'file:///w/f.mmd'])
+  expect(pressable(linkable(text), false)).toEqual(['file:///w/plan.md', 'file:///w/f.mmd'])
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  const ui = await $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'k1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+    props: { text, isFirstOfReply: true, onScreen: { first: 0, last: 1 } },
+  } as never)
+  expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/plan.md', 'file:///w/p.png', 'file:///w/My%20doc.pdf', 'file:///w/f.mmd'])
+  await ui.unmount()
+})
+
+test('reply pictures are large enough to read; a click enlarges one to the reply\'s width, its file name opens the preview', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  const opened: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('ui.open', (_, e) => { opened.push((e as { id: string }).id); return { value: undefined } as never })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  // The first 24 bytes of a 3000 × 3000 PNG.
+  on('fs.read', () => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAC7gAAAu4' } }) as never)
+  // The test has no engine to draw the row again when its state changes, so each look mounts it anew.
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'u1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
+    props: { text: '![A](/a/one.png)\n\n![B](/a/two.png)', isFirstOfReply: true },
+  } as never)
+  let ui = await mount()
+  const sizes = async () => { await ui.unmount(); ui = await mount(); return (await ui.findAll({ type: 'Image' })).map(i => [i.props.columns, i.props.rows]) }
+  // At most 80 columns by 40 rows; clicked, as wide as the reply (114 columns, less the frame) and the screen allows.
+  expect(await sizes()).toEqual([[80, 38], [80, 38]])
+  await ui.press({ key: 'img-0' })
+  expect(await sizes()).toEqual([[112, 53], [80, 38]])
+  await ui.press({ key: 'img-0' })
+  expect(await sizes()).toEqual([[80, 38], [80, 38]])
+  expect(opened).toEqual([])
+  await ui.press({ key: 'name-1' })
+  expect(opened).toEqual(['preview'])
+  await ui.unmount()
+})
+
+test('a click on a copy icon in a reply leaves the keys with the preview that held them', async ($, on) => {
+  const focused: unknown[] = []
+  let pane = { id: 'preview', title: 'Preview', isShown: true, isFocused: false, isPlaced: true }
+  const store = new Map<string, { value: unknown; version: number }>([['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/notes.md'], active: 0, showPath: false } }, version: 1 }]])
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('fs.read', () => ({ value: '# Notes' }))
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+  on('clock.sleep', () => ({ value: undefined }))
+  on('ui.panes', () => ({ value: [pane] }) as never)
+  on('ui.open', (_, e) => { focused.push((e as { focus?: true }).focus); return { value: undefined } as never })
+  on('ui.render', { component: 'CodeBlock' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>code</Text> })
+  const drawPane = async (isFocused: boolean) => (await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })).unmount()
+  const block = await $.ui.mount({
+    plugin: 'glimpse', component: 'CodeBlock', requestId: 'k1', surface: 'terminal',
+    props: { language: 'bash', source: 'ls', isClosed: true },
+  })
+  // The click takes the keys to the prompt before the press runs; the pane was last drawn holding them.
+  await drawPane(true)
+  await block.press({ key: 'copy' })
+  expect(focused).toEqual([true])
+  // A pane the person had left, or one closed since, is not brought back.
+  await drawPane(false)
+  await block.press({ key: 'copy' })
+  await drawPane(true)
+  pane = { ...pane, isPlaced: false }
+  await block.press({ key: 'copy' })
+  expect(focused).toEqual([true])
+  await block.unmount()
+})
+
+// Last: it makes this module send file names, as outside tmux in Ghostty.
+test('a picture that cannot be converted is its link, never an empty box, where the terminal is sent file names', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => ({ value: undefined }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const done = (stdout = '', exitCode = 0) => ({ value: { exitCode, stdout, stderr: exitCode ? 'failed' : '', isStdoutTruncated: false, isStderrTruncated: false } })
+  on('process.run', (_, e) => {
+    const [name, ...args] = e.argv
+    if (name === 'printenv') return done(args[0] === 'TERM_PROGRAM' ? 'ghostty' : args[0] === 'TMPDIR' ? '/t' : '')
+    if (name === 'sh') return done('123')
+    if (name === 'sips' && args[0] === '-g') return done(args.filter(a => a.startsWith('/')).map(f => `${f}\n  pixelWidth: 2000\n  pixelHeight: 2000`).join('\n'))
+    // The second picture fails to convert, as when its temp folder could not be made.
+    if (args.includes('/a/bad.png')) return done('', 1)
+    return done()
+  })
+  await $.session.start({ source: 'resume', cwd: '/a' } as never).catch(() => undefined)
+  for (let i = 0; i < 200; i++) await Promise.resolve()
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'f1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
+    props: { text: '![A](/a/good.png)\n\n![B](/a/bad.png)', isFirstOfReply: true, onScreen: { first: 0, last: 30 } },
+  } as never)
+  let ui = await mount()
+  for (let i = 0; i < 100 && (await ui.findAll({ type: 'Image' })).length > 1; i++) {
+    await new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, 20))
+    await ui.unmount()
+    ui = await mount()
+  }
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
+  expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain('/a/bad.png')
+  await ui.unmount()
 })

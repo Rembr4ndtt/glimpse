@@ -1,10 +1,10 @@
-<h1 align="center">pretty-chat</h1>
+<h1 align="center">glimpse</h1>
 
 <p align="center"><em>See the code, pictures and files Claude talks about, right beside the chat.</em></p>
 
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-89b4fa?style=flat-square" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/Claude%20Code-2.1.351-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.351">
+  <img src="https://img.shields.io/badge/Claude%20Code-2.1.353-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.353">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20%C2%B7%20WSL-89b4fa?style=flat-square" alt="macOS, Linux, Windows and WSL">
 </p>
 
@@ -16,15 +16,9 @@
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-You've spent an hour on a plan with Claude. You brainstormed. You sent it off to research. You filled in everything it couldn't know. Finally, it's right. And here it is:
+Claude makes a chart and hands you `/private/tmp/claude-…/scratchpad/sales.png`. A diagram arrives as mermaid source, and the screenshot you just pasted is `[Image #1]`. When you read the chat on your phone, the picture is a card that never loads.
 
-```
-/private/tmp/claude-…/scratchpad/plan.md
-```
-
-You did all that thinking, and now you're doing the fetching too. Charts are the same errand. So are PDFs. And the screenshot you just pasted? That's `[Image #1]`.
-
-The annoying part of a terminal is everything that isn't plain text. pretty-chat takes care of that part. Click the plan and it opens beside the chat. Charts appear in the reply, and you can see what you paste. You never have to leave.
+glimpse puts those in front of you. The chart is drawn in the reply, the diagram in box lines, and your pasted pictures above the prompt. Click a file Claude links and it opens beside the chat. Under Remote Control, every file Claude shows reaches your phone too.
 
 ![A short tour: a Markdown plan and a PDF open beside the chat, a chart is drawn in the reply, a code block is copied, and three pasted pictures show above the prompt](docs/tour.gif)
 
@@ -33,7 +27,7 @@ The annoying part of a terminal is everything that isn't plain text. pretty-chat
 In a Claude Code terminal session:
 
 ```
-/plugin install pretty-chat --marketplace Rembr4ndtt/pretty-chat
+/plugin install glimpse --marketplace Rembr4ndtt/glimpse
 ```
 
 Answer `y` to add the marketplace, then pick a scope. On macOS, two previews need a Homebrew package:
@@ -51,41 +45,54 @@ On Linux, pictures need ffmpeg too. On Ubuntu and Debian:
 sudo apt install ffmpeg          # pictures, video and audio
 sudo apt install poppler-utils   # PDF
 sudo apt install wl-clipboard    # Shift+C on Wayland; xclip on X11
+sudo apt install librsvg2-bin    # SVG pictures (rsvg-convert), optional
 ```
 
-Without ffmpeg, pictures and those files stay links.
+Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpeg draws an SVG that states its width and height; any other SVG stays a link.
 
 ## What you get
 
 **The same reply, before and after.**
 
-![The same reply in plain Claude Code and with pretty-chat: the chart is drawn and the code blocks are framed](docs/compare.png)
+![The same reply in plain Claude Code and with glimpse: the chart is drawn and the code blocks are framed](docs/compare.png)
 
 ### Pictures right in the reply
 
-A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. Video shows a still frame, audio a waveform with a play button. Click any of them to open it larger beside the chat.
+A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work; an SVG is drawn as large as its place, whatever size it says. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. Pictures that fit stand side by side. Click one to show it as wide as the reply, up to its full size, and click again to shrink it. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
 
-![Claude answers with a chart drawn in the reply; a click opens it larger beside the chat](docs/inline.gif)
+When Claude read the picture earlier in the same answer, Claude Code may already show it under the Read row. Then the reply holds a link to it instead of a second copy.
 
-You don't have to ask for it. pretty-chat adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
+![Claude answers with a chart drawn in the reply; its file name opens it beside the chat](docs/inline.gif)
+
+You don't have to ask for it. glimpse adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
 
 ### Code blocks you can copy
 
 Each block gets a frame, its language on top and a copy icon beside the first line. One click copies the code and nothing else.
 
-A `mermaid` block is drawn as a diagram in box lines. Where it would not fit, or would lose a word, you see its source instead. Copy still copies the source.
-
 ![Clicking the copy icon of a code block; it turns into a check mark](docs/code.gif)
+
+### Mermaid as diagrams
+
+A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by glimpse itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line glimpse can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram.
 
 ### Thumbnails of the pictures you paste
 
 Paste or drop several pictures and check them before you send. Click one to see it large; `Shift+C` copies it.
 
+Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. glimpse leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen. Set `CLAUDE_CODE_IMAGE_THUMBNAILS` to `0` (under `"env"` in `settings.json`) and glimpse draws every picture itself, pasted and in replies; the "Image in clipboard" hint stays, since it is Claude Code's and has no switch (measured on 2.1.353).
+
 ![Three pasted pictures show as thumbnails; one is opened large and copied](docs/thumbnails.gif)
+
+### Files that reach your phone
+
+With Remote Control on, you may read the chat in the Claude app or on claude.ai, where a file on your computer doesn't open. glimpse has Claude send every file it shows with SendUserFile, so the picture or document arrives on the phone. In the terminal each sent file shows once: the picture, then its name, which opens it beside the chat, and its size.
 
 ### Markdown, rendered
 
-Click a link to a local file in a reply, or run `/preview <path>`. The preview follows the file: save it and the new version shows. Pictures and PDFs do the same.
+Click a link to a Markdown file, a picture, a PDF, a video or an audio file in a reply, or run `/preview <path>`. The preview follows the file: save it and the new version shows. Pictures and PDFs do the same.
+
+A link to any other file, such as code, is left to Claude Code. In fullscreen, in a git repository and a window at least 110 columns wide, it shows the file beside the chat with line numbers.
 
 Tables are fitted to the pane, check lists get real boxes, code gets the same frame and copy icon as in a reply, and links to files beside it open in a new tab.
 
@@ -129,6 +136,9 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `o` | Open the file in its own app |
 | `[` `]` | Previous and next PDF page |
 | `1` to `9` | Switch tabs |
+| `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits; `[−]` and `[+]` beside its size do the same with the mouse |
+| `0` | Fit the picture to the preview again |
+| `h` `l`, `←` `→` | Move a zoomed picture left and right; `j` `k`, the arrows up and down and the wheel move it up and down |
 
 If the prompt has text in it, click the preview once before using a key other than `Esc`.
 
@@ -146,7 +156,7 @@ Claude Code draws no pictures in Windows Terminal, so the features that need the
 <details>
 <summary><strong>How it looks in Windows Terminal</strong></summary>
 
-![pretty-chat in Windows Terminal](docs/windows.png)
+![glimpse in Windows Terminal](docs/windows.png)
 
 </details>
 
@@ -162,11 +172,11 @@ Pictures need a terminal that can draw them:
 
 **Known limit:** in a session where almost every reply holds a picture, a fast scroll can jump now and then.
 
-pretty-chat is tested on **Claude Code 2.1.351**, and on 2.1.350 for Windows and WSL. Older versions may lack the plugin API it uses.
+glimpse is tested on **Claude Code 2.1.353** on macOS, on 2.1.352 on Windows and WSL, and on 2.1.351 on Linux. Older versions may lack the plugin API it uses.
 
 ## Colors
 
-Run `/config` and set pretty-chat's **Palette**:
+Run `/config` and set glimpse's **Palette**:
 
 - `theme` (the default) follows your Claude Code theme, light or dark.
 - `catppuccin` gives pink bold text and green inline code, tuned for dark terminals.
@@ -174,13 +184,14 @@ Run `/config` and set pretty-chat's **Palette**:
 ## What it reads and runs
 
 - **Nothing is sent over the network.**
-- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. You can read it in [`register.tsx`](hooks/register.tsx) (`showing`) and turn it off in `/config`.
-- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, pretty-chat reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
+- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line when it turns on and one when it turns off: the reply may be read in the Claude app or on claude.ai, where files on your computer don't open, even when you typed the message at the terminal, so Claude sends every file with SendUserFile, which the terminal shows too. You can read them in [`register.tsx`](hooks/register.tsx) (`showing`, `REMOTE_ON`, `REMOTE_OFF`) and turn them off in `/config`.
+- **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, glimpse reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
-- **Clipboard:** read once when a new `[Image #n]` appears, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
+- **Claude Code's settings file:** once per session, unless `CLAUDE_CODE_IMAGE_THUMBNAILS` is `0`, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.
+- **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where glimpse shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
-- **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder.
-- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs.
+- **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached.
+- **Programs on Linux:** `ffmpeg` and `ffprobe` read and resize, `rsvg-convert`, if installed, draws SVG files, `pdftoppm` and `pdfinfo` read PDFs, `ffplay` and `pkill` play and stop audio, `wl-copy` or `xclip` copies a picture, and `xdg-open` opens a file. `printenv`, `sh`, `mktemp`, `ln`, `cp` and `rm` do the small jobs, and inside tmux `tmux` says which terminal is attached.
 - **Programs on Windows and WSL:** `cmd` or `printenv` finds your home folder; `powershell.exe` (with `wslpath` on WSL) runs only when you press `o`.
 
 ## Troubleshooting
@@ -189,7 +200,7 @@ Run `/config` and set pretty-chat's **Palette**:
 - **A picture stays empty or shows only its name:** the file may have moved, or your terminal can't draw pictures. Run `/preview <path>`, then press `o` to open it in its own app.
 - **"poppler is missing":** run `brew install poppler`, or `sudo apt install poppler-utils` on Linux.
 - **The copy icon is an empty box:** your terminal font has no icons. Ghostty and kitty include them; elsewhere, use a [Nerd Font](https://www.nerdfonts.com).
-- **A thumbnail shows the wrong picture:** Claude Code doesn't tell plugins which file was pasted, so pretty-chat looks it up. Pasting from a menu with the mouse can fool it. Claude still gets the right picture.
+- **A thumbnail shows the wrong picture:** Claude Code doesn't tell plugins which file was pasted, so glimpse looks it up. Pasting from a menu with the mouse can fool it. Claude still gets the right picture.
 - **A long Markdown file is cut:** the preview stops at 90,000 characters. Press `o` to open the whole file.
 
 ## Update or uninstall
@@ -198,17 +209,19 @@ Run these in your shell, then restart Claude Code:
 
 ```bash
 # update
-claude plugin marketplace update pretty-chat
-claude plugin update pretty-chat@pretty-chat
+claude plugin marketplace update glimpse
+claude plugin update glimpse@glimpse
 
 # uninstall
-claude plugin uninstall pretty-chat
-claude plugin marketplace remove pretty-chat
+claude plugin uninstall glimpse
+claude plugin marketplace remove glimpse
 ```
+
+Coming from pretty-chat, glimpse's old name? Remove it first with `claude plugin uninstall pretty-chat` and `claude plugin marketplace remove pretty-chat`, then install glimpse.
 
 ## Contributing
 
-Bug fixes are welcome as pull requests. For a feature, open an issue first. pretty-chat only makes what is already in the chat easier to see or open, and it never uses the network. If you used AI, say which.
+Bug fixes are welcome as pull requests. For a feature, open an issue first. glimpse only makes what is already in the chat easier to see or open, and it never uses the network. If you used AI, say which.
 
 To try a change, start `claude --plugin-dir .` in your copy of this repository. `claude plugin test` runs the tests, and [docs/smoke.md](docs/smoke.md) lists what to check by hand.
 

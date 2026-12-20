@@ -1,5 +1,6 @@
 import { atom, read, update } from 'claude-code'
 import { beside, columnsOf, flat, pieces, spread, type Piece } from './markdown'
+import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
@@ -18,18 +19,22 @@ let C: Palette = PALETTES.theme!
 const WAVE = '#89b4fa'
 const PANE = 'preview'
 // The copy button just pressed, shown as ✓ for two seconds.
-const copied = atom({ plugin: 'pretty-chat', key: 'copied' } as const, '')
+const copied = atom({ plugin: 'glimpse', key: 'copied' } as const, '')
 // The audio file playing now, '' when none.
-const playing = atom({ plugin: 'pretty-chat', key: 'playing' } as const, '')
+const playing = atom({ plugin: 'glimpse', key: 'playing' } as const, '')
+// The reply picture shown twice as large, as `requestId:index`; '' when none.
+const enlarged = atom({ plugin: 'glimpse', key: 'enlarged' } as const, '')
 // The files open in the preview pane, as tabs.
-const preview = atom({ plugin: 'pretty-chat', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
+const preview = atom({ plugin: 'glimpse', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
 // The PDF page shown, and the active file's modification time: a save redraws the pane.
-const pdfPageAt = atom({ plugin: 'pretty-chat', key: 'pdfPage' } as const, 1)
-const seen = atom({ plugin: 'pretty-chat', key: 'seen' } as const, 0)
+const pdfPageAt = atom({ plugin: 'glimpse', key: 'pdfPage' } as const, 1)
+// The preview picture's zoom, as a share of fitting the pane, and how far a wider one is moved left, in columns.
+const zoomAt = atom({ plugin: 'glimpse', key: 'zoom' } as const, { z: 1, x: 0 })
+const seen = atom({ plugin: 'glimpse', key: 'seen' } as const, 0)
 // Counts replies whose pictures are ready: one that drew their empty places reads it, so it is drawn again with them.
-const loaded = atom({ plugin: 'pretty-chat', key: 'loaded' } as const, 0)
+const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
 // The pictures in the prompt draft, by their [Image #n] token, shown above the prompt as Codex does.
-const pasted = atom({ plugin: 'pretty-chat', key: 'pasted' } as const, [] as Pasted[])
+const pasted = atom({ plugin: 'glimpse', key: 'pasted' } as const, [] as Pasted[])
 
 export type Span = { text: string; kind: 'plain' | 'bold' | 'code' }
 export type Block =
@@ -48,10 +53,13 @@ export const PICTURES = /(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/)/
 export const LINKS = /^(?![\s\S]*(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))[\s\S]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/)/
 const COLORED = /^(?![\s\S]*(^|\n)!\[[^\]]*\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))[\s\S]*(\*\*|`|\]\((\/|~\/|[A-Za-z]:[\\/]|file:\/\/))/
 const IMAGE_LINE = /^!\[([^\]]*)\]\((\/[^)\s]+|~\/[^)\s]+|[A-Za-z]:[\\/][^)\s]+|file:\/\/[^)\s]+)\)$/
-const PICTURE = /\.(png|jpe?g|webp|gif|heic|tiff?|bmp)$/i
+const PICTURE = /\.(png|jpe?g|webp|gif|heic|tiff?|bmp|svg)$/i
+const SVG = /\.svg$/i
 const VIDEO = /\.(mp4|mov|m4v|webm|mkv|avi)$/i
 const AUDIO = /\.(mp3|m4a|wav|aac|flac|ogg|opus|aiff?|caf)$/i
 const MARKDOWN = /\.(md|markdown)$/i
+// A whole file of one mermaid diagram: drawn as a fence of its own.
+const MERMAID = /\.(mmd|mermaid)$/i
 const PDF = /\.pdf$/i
 const MD_CHARS = 90_000
 const MD_READ = 400_000
@@ -157,16 +165,33 @@ const isMac = async ($: EngineInterface) => (await platform($)) === 'macos'
 // macOS reads pictures with the sips it ships; Linux does all of it with ffmpeg, so without ffmpeg files are links there.
 // Looked up once, when the session starts: a program started while something is drawn is stopped when that drawing is done.
 // Reading the answer makes whatever was drawn before it came draw again.
-const hasFfmpeg = atom({ plugin: 'pretty-chat', key: 'hasFfmpeg' } as const, false)
+const hasFfmpeg = atom({ plugin: 'glimpse', key: 'hasFfmpeg' } as const, false)
+// sips on macOS reads SVG. Linux draws it with rsvg-convert where it is installed, else with ffmpeg where it has librsvg, as
+// Ubuntu's does; that one gets an SVG right only when it states its width and height (one with only a viewBox came out
+// 2400 × 100), so any other stays a link.
+const hasRsvg = atom({ plugin: 'glimpse', key: 'hasRsvg' } as const, false)
 async function hasDrawing($: EngineInterface) {
   const on = await platform($)
   return on === 'linux' ? read($, hasFfmpeg) : on === 'macos'
 }
+async function drawsSvg($: EngineInterface, path: string) {
+  if ((await platform($)) !== 'linux' || (await read($, hasRsvg))) return true
+  return statesSize(await $.fs.read(path, { length: 16_384 }).catch(() => ''))
+}
+// Whether an SVG's own tag gives its width and height in absolute units, not in % or em, nor only as a viewBox.
+export const statesSize = (svg: string) => {
+  const tag = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? ''
+  return ['width', 'height'].every(name => new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*[\\d.]+\\s*(px|pt|pc|in|cm|mm)?\\s*\\1`).test(tag))
+}
+// Whether the picture, video or audio file at `path` is drawn here.
+const draws = async ($: EngineInterface, path: string) => (await hasDrawing($)) && (!SVG.test(path) || (await drawsSvg($, path)))
 let isSearched = false
 async function findFfmpeg($: EngineInterface) {
   if (isSearched || (await platform($)) !== 'linux') return
-  const found = await Promise.all(['ffmpeg', 'ffprobe'].map(tool => $.process.run([tool, '-version']).then(r => r.exitCode === 0, () => false)))
-  await update($, hasFfmpeg, () => found.every(Boolean))
+  const runs = (argv: string[]) => $.process.run(argv).then(r => r.exitCode === 0, () => false)
+  const [ffmpeg, ffprobe, rsvg] = await Promise.all([runs(['ffmpeg', '-version']), runs(['ffprobe', '-version']), runs(['rsvg-convert', '--version'])])
+  await update($, hasFfmpeg, () => ffmpeg && ffprobe)
+  await update($, hasRsvg, () => rsvg)
   isSearched = true
 }
 
@@ -193,21 +218,25 @@ const output = async ($: EngineInterface, argv: string[]) => (await $.process.ru
 const macRoot = async ($: EngineInterface) => {
   const base = (await output($, ['printenv', 'TMPDIR'])) || (await output($, ['getconf', 'DARWIN_USER_TEMP_DIR']))
   if (!base) throw new Error('no temp folder of your own')
-  return `${base.replace(/\/$/, '')}/pretty-chat`
+  return `${base.replace(/\/$/, '')}/glimpse`
 }
 let tempDir: Promise<string> | undefined
-function temp($: EngineInterface) {
-  return (tempDir ??= (async () => {
+async function temp($: EngineInterface) {
+  const dir = await (tempDir ??= (async () => {
     if (!(await isMac($))) {
-      const dir = await output($, ['mktemp', '-d', '/tmp/pretty-chat-XXXXXXXXXX'])
+      const dir = await output($, ['mktemp', '-d', '/tmp/glimpse-XXXXXXXXXX'])
       if (!dir) throw new Error('no temp folder of your own')
       return dir
     }
     const pid = await output($, ['sh', '-c', 'echo $PPID'])
-    const dir = `${await macRoot($)}/${/^\d+$/.test(pid) ? pid : 'shared'}`
-    await $.process.run(['mkdir', '-p', '-m', '700', dir])
-    return dir
+    return `${await macRoot($)}/${/^\d+$/.test(pid) ? pid : 'shared'}`
   })())
+  // Checked before every write: once it is gone (a sweep, the system's cleaner), sips --out writes a file in its place and
+  // every later picture fails. Only a folder of this account's that is no link is kept; a file there is a past write's.
+  // Pictures converted at once all find it missing: whichever makes it, each checks it after.
+  const made = await $.process.run(['sh', '-c', 'ok() { [ -d "$1" ] && [ ! -L "$1" ] && [ -O "$1" ]; }; ok "$1" || { rm -f "$1" 2>/dev/null; mkdir -p "${1%/*}" && mkdir -m 700 "$1" 2>/dev/null; ok "$1"; }', 'sh', dir])
+  if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'no temp folder of your own')
+  return dir
 }
 // On macOS: removes the folders of processes that are gone, as after a crash, and what older versions left loose.
 async function sweep($: EngineInterface) {
@@ -238,9 +267,34 @@ type Picture = Shape & { png: string; file?: string }
 let isDirect = false
 async function learnTerminal($: EngineInterface) {
   if (!(await hasDrawing($))) return
-  const [tmux, pane, ssh, program, term] = await Promise.all(['TMUX', 'TMUX_PANE', 'SSH_CONNECTION', 'TERM_PROGRAM', 'TERM'].map(async name => (await $.process.run(['printenv', name])).stdout.trim()))
-  isDirect = opensFiles({ isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' })
+  const [tmux, pane, ssh, program, term, setting, config, home] = await Promise.all(['TMUX', 'TMUX_PANE', 'SSH_CONNECTION', 'TERM_PROGRAM', 'TERM', 'CLAUDE_CODE_IMAGE_THUMBNAILS', 'CLAUDE_CONFIG_DIR', 'HOME'].map(async name => (await $.process.run(['printenv', name])).stdout.trim()))
+  const at = { isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' }
+  isDirect = opensFiles(at)
+  const client = at.isTmux ? await output($, ['tmux', 'display-message', '-p', '#{client_termname}']).catch(() => '') : ''
+  // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, glimpse draws. Thumbnails
+  // turned off with the setting make it moot.
+  const flag = setting === '0' ? '' : await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
+  // Last: where it fails, as in the test kit, which has no version(), the rest is learned.
+  const { version, base } = await $.session.version()
+  own = { version: base ?? version, setting: setting ?? '', isGhosttyOrKitty: drawsOwnThumbnails({ ...at, client }), isFlagOn: /true/.test(flag) }
 }
+// Inside tmux the terminal attached is tmux's to say.
+export const drawsOwnThumbnails = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string; client: string }) =>
+  (!t.isRemote && t.program === 'ghostty') || /ghostty|kitty/.test(t.isTmux ? t.client : t.term)
+// Claude Code draws thumbnails of pictures itself in fullscreen, in Ghostty and kitty, unless CLAUDE_CODE_IMAGE_THUMBNAILS is
+// 0: of pasted ones since 2.1.346, of ones Claude reads since 2.1.347 (measured on 2.1.352). There glimpse draws neither.
+// Over ssh TERM_PROGRAM stays behind but TERM comes along, and Claude Code draws its thumbnails there too (measured).
+// Unless CLAUDE_CODE_IMAGE_THUMBNAILS is 1, they also wait on a feature flag Claude Code gets only with a sign-in and keeps
+// in .claude.json: signed out none were drawn, and with that one flag copied in they were (2.1.352). Not found: glimpse draws.
+const THUMBNAIL_FLAG = 'tengu_curried_ember'
+type Own = { version: string; setting: string; isGhosttyOrKitty: boolean; isFlagOn: boolean }
+let own: Own = { version: '', setting: '', isGhosttyOrKitty: false, isFlagOn: false }
+const PASTED_SINCE = '2.1.346'
+const READ_SINCE = '2.1.347'
+const release = (v: string) => v.split('.').reduce((n, part) => n * 10_000 + (parseInt(part, 10) || 0), 0)
+export const drawsThumbnails = (cc: Own, isFullscreen: boolean, since: string) =>
+  isFullscreen && cc.isGhosttyOrKitty && release(cc.version) >= release(since) &&
+  (cc.setting === '1' || (cc.setting !== '0' && cc.isFlagOn))
 export const opensFiles = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string }) =>
   !t.isTmux && !t.isRemote && (t.program === 'ghostty' || /ghostty|kitty/.test(t.term))
 const sourceOf = (p: Picture) => (p.file ? { file: p.file, format: 'png' as const } : p.png ? { png: p.png } : { rgba: 'AAAAAA==', width: 1, height: 1 })
@@ -248,9 +302,11 @@ const sourceOf = (p: Picture) => (p.file ? { file: p.file, format: 'png' as cons
 const WHOLE = 1.9 * 1024 * 1024
 // A cell in pixels on a Retina screen; the preview asks the terminal for its own, which tmux does not pass on.
 const CELL: Shape = { width: 16, height: 34 }
-// A picture in a reply: at most 56 columns by 20 rows.
-const PLACE: Shape = { width: 56, height: 20 }
-const INLINE: Shape = { width: PLACE.width * CELL.width, height: PLACE.height * CELL.height }
+// A picture in a reply: at most 80 columns by 40 rows, as large as Claude Code's own once clicked, so a screenshot's text
+// reads. A click shows it as wide as the reply.
+const PLACE: Shape = { width: 80, height: 40 }
+// Converted once, at most this large, for both sizes: the terminal scales it down well enough.
+const INLINE: Shape = { width: 160 * CELL.width, height: 60 * CELL.height }
 // The columns and rows a picture takes in a place of at most `max` cells: its shape kept, and never larger than it is.
 export function inCells(picture: Shape, max: Shape, cell = CELL): Shape {
   const scale = Math.min(1, (max.width * cell.width) / picture.width, (max.height * cell.height) / picture.height)
@@ -308,16 +364,34 @@ async function sizes($: EngineInterface, files: string[]): Promise<(Shape | unde
     return found
   }
   const { stdout } = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', ...files])
-  return [...stdout.matchAll(/^\/.*\n +pixelWidth: (\S+)\n +pixelHeight: (\S+)/gm)].map(m => (Number(m[1]) && Number(m[2]) ? { width: Number(m[1]), height: Number(m[2]) } : undefined))
+  return [...stdout.matchAll(/^\/.*\n +pixelWidth: (\S+)\n +pixelHeight: (\S+)/gm)].map((m, at) => (Number(m[1]) && Number(m[2]) ? asDrawn(files[at]!, { width: Number(m[1]), height: Number(m[2]) }) : undefined))
+}
+// An SVG has no pixels of its own, whatever size it says: it counts as drawn with its long side 2400, as a PDF page is,
+// and is drawn from the SVG itself at the size its place needs.
+const VECTOR = 2400
+const asDrawn = (path: string, s: Shape): Shape => {
+  if (!SVG.test(path)) return s
+  const scale = VECTOR / Math.max(s.width, s.height)
+  return { width: Math.max(1, Math.round(s.width * scale)), height: Math.max(1, Math.round(s.height * scale)) }
 }
 // The pixels of a picture's or a video's frame. A phone's photo is stored on its side and says how to turn it.
 async function pixels($: EngineInterface, file: string): Promise<Shape | undefined> {
   if (await isMac($)) {
     const { stdout } = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', file])
     const width = Number(/pixelWidth: (\d+)/.exec(stdout)?.[1]), height = Number(/pixelHeight: (\d+)/.exec(stdout)?.[1])
-    return width && height ? { width, height } : undefined
+    return width && height ? asDrawn(file, { width, height }) : undefined
   }
-  return byName($, file, name => probed($, name))
+  if (!SVG.test(file)) return byName($, file, name => probed($, name))
+  if (!(await drawsSvg($, file))) return undefined
+  // Neither rsvg-convert nor ffmpeg tells an SVG's shape right: a small drawing of it does.
+  const png = `${await temp($)}/svg-${Date.now()}-${Math.random().toString(36).slice(2)}.png`
+  try {
+    await scaled($, file, 240, png)
+    const shape = await probed($, png)
+    return shape && asDrawn(file, shape)
+  } finally {
+    await $.process.run(['rm', '-f', png])
+  }
 }
 async function probed($: EngineInterface, file: string): Promise<Shape | undefined> {
   const { stdout } = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:stream_side_data=rotation:frame_side_data=rotation', '-read_intervals', '%+#1', '-show_frames', '-of', 'default=nw=1', file])
@@ -335,7 +409,10 @@ async function byName<T>($: EngineInterface, file: string, use: (name: string) =
 // `source` as a PNG at `to`, its long side `long` pixels.
 async function scaled($: EngineInterface, source: string, long: number, to: string) {
   const made = (await isMac($)) ? await $.process.run(['sips', '-s', 'format', 'png', '-Z', String(long), source, '--out', to])
-    : await byName($, source, name => $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', name, '-frames:v', '1', '-vf', `scale=${long}:${long}:force_original_aspect_ratio=decrease:flags=lanczos`, to]))
+    : SVG.test(source) && (await read($, hasRsvg)) ? await $.process.run(['rsvg-convert', '-w', String(long), '-h', String(long), '-a', '-o', to, source])
+    // ffmpeg draws an SVG `long` wide, from the SVG itself, then fits it.
+    // shortcut: a tall SVG is drawn taller than `long` first; pass its shape in if very tall ones prove slow.
+    : await byName($, source, name => $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', ...(SVG.test(source) ? ['-width', String(long)] : []), '-i', name, '-frames:v', '1', '-vf', `scale=${long}:${long}:force_original_aspect_ratio=decrease:flags=lanczos`, to]))
   if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'could not read the image')
 }
 // A PNG says its size in its first 24 bytes: quick enough for a reply drawn before it was measured.
@@ -393,7 +470,7 @@ async function serve($: EngineInterface) {
 // Inside tmux Claude Code sends a picture again each time its tab gets the focus, and it is blank until all of it is
 // there; the wait after a scroll grows with the bytes too. So one over this size is drawn with the 256 colors that fit it
 // best, about half the size. The preview shows one picture, large: it keeps every color up to a higher size.
-const lightFrom = (box: Shape) => (Math.max(box.width, box.height) > INLINE.width ? 700 * 1024 : 40 * 1024)
+const lightFrom = (box: Shape) => (box !== INLINE && Math.max(box.width, box.height) > 896 ? 700 * 1024 : 40 * 1024)
 // Any picture sips or ffmpeg reads (or a video's first second) as a PNG under `budget` bytes, no larger than the
 // pixels it is shown in: the terminal scales roughly, sips does it well. Converted once.
 // The Image element's 2 MiB cap holds for a whole tree, so a reply with several pictures splits it.
@@ -488,7 +565,8 @@ async function sizeOf($: EngineInterface, path: string) {
     const size = await probed($, path), d = Number(/duration=([\d.]+)/.exec(probe.stdout)?.[1] ?? 0)
     return size ? `${size.width} × ${size.height} · ${Math.floor(d / 60)}:${String(Math.round(d % 60)).padStart(2, '0')}` : ''
   }
-  const size = await pixels($, path)
+  // The size an SVG says is no size it is drawn at.
+  const size = SVG.test(path) ? undefined : await pixels($, path)
   return size ? `${size.width} × ${size.height}` : ''
 }
 
@@ -630,8 +708,10 @@ const resolving = new Set<number>()
 let looking: Promise<unknown> = Promise.resolve()
 // Counts prompts sent: a lookup that ends after its prompt was sent has no strip to join.
 let sent = 0
+// Whether the prompt was last drawn in fullscreen: where Claude Code shows pasted pictures there, none is looked up.
+let isPromptFullscreen = false
 async function syncPasted($: EngineInterface, draft: string) {
-  if (!(await isMac($))) return
+  if (!(await isMac($)) || drawsThumbnails(own, isPromptFullscreen, PASTED_SINCE)) return
   const tokens = [...draft.matchAll(/\[Image #(\d+)\]/g)].map(m => Number(m[1]))
   const list = await read($, pasted)
   const fresh = tokens.filter(n => !list.some(x => x.n === n) && !resolving.has(n))
@@ -690,6 +770,32 @@ async function toggleAudio($: EngineInterface, path: string) {
 // those of a plain Ubuntu have neither, but ❐.
 const copyIcon = async ($: EngineInterface) => ({ macos: '\u{F018F}', linux: '❐' } as Record<string, string>)[await platform($)] ?? '⧉'
 
+// Ask for the widest dock, about half the screen: the engine caps it at 45% of the terminal.
+const openPane = ($: EngineInterface) => $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
+// Whether the preview held the keys when it was last drawn. A click on a button in a reply hands them to the prompt before
+// the press runs, and the pane is drawn again only after it: so a press that finds this true gives them back.
+let isPaneFocused = false
+const keepKeys = ($: EngineInterface, run: () => unknown) => async () => {
+  if (isPaneFocused && (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced && !p.isFocused)) await openPane($)
+  await run()
+}
+
+const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
+// A zoom key's new zoom: + or = in, - out, 0 fits; h l and the side arrows move a picture wider than the pane, by at most
+// `max` columns. undefined: not a zoom key, or nothing to move.
+export function zoomed(key: string, at: { z: number; x: number }, max: number) {
+  const step = Math.max(0, ZOOMS.indexOf(at.z))
+  if (key === '+' || key === '=') return { ...at, z: ZOOMS[Math.min(ZOOMS.length - 1, step + 1)]! }
+  if (key === '-') return { ...at, z: ZOOMS[Math.max(0, step - 1)]! }
+  if (key === '0') return { z: 1, x: 0 }
+  if (max && (key === 'h' || key === 'left')) return { ...at, x: Math.max(0, at.x - 4) }
+  if (max && (key === 'l' || key === 'right')) return { ...at, x: Math.min(max, at.x + 4) }
+  return undefined
+}
+// What the preview drew last, for its keys: whether its picture zooms, how far it moves sideways, and whether it is taller
+// than the pane, which then scrolls it.
+let zoomView = { isZoomable: false, panMax: 0, isTall: false }
+
 // Opens a file in the preview pane: a new tab, or the one that holds it already.
 async function openPreview($: EngineInterface, path: string) {
   if (!isWhole(path)) return
@@ -698,11 +804,49 @@ async function openPreview($: EngineInterface, path: string) {
     return at >= 0 ? { ...p, active: at } : { ...p, tabs: [...p.tabs, path], active: p.tabs.length }
   })
   await update($, pdfPageAt, () => 1)
-  // Ask for the widest dock, about half the screen: the engine caps it at 45% of the terminal.
-  await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
+  await update($, zoomAt, () => ({ z: 1, x: 0 }))
+  await openPane($)
 }
 
 // A ```mermaid fence drawn in box-drawing lines by beautiful-mermaid; '' where it can't be drawn whole.
+// Newer syntax beautiful-mermaid doesn't read, as the older syntax it does: `A@{ shape: cyl, label: "x" }` is `A[("x")]`,
+// an edge id (`A e1@--> B`) and its animation lines are dropped, a sequence participant's `@{ "type": ... }` is a shape.
+const SHAPES: Record<string, [string, string]> = {
+  rect: ['[', ']'], rectangle: ['[', ']'], proc: ['[', ']'], process: ['[', ']'], rounded: ['(', ')'], event: ['(', ')'],
+  stadium: ['([', '])'], terminal: ['([', '])'], subproc: ['[[', ']]'], subroutine: ['[[', ']]'], 'fr-rect': ['[[', ']]'],
+  cyl: ['[(', ')]'], cylinder: ['[(', ')]'], db: ['[(', ')]'], database: ['[(', ')]'], circle: ['((', '))'], circ: ['((', '))'],
+  diamond: ['{', '}'], decision: ['{', '}'], question: ['{', '}'], hex: ['{{', '}}'], hexagon: ['{{', '}}'], prepare: ['{{', '}}'],
+  'lean-r': ['[/', '/]'], 'lean-right': ['[/', '/]'], 'in-out': ['[/', '/]'], 'lean-l': ['[\\', '\\]'], 'lean-left': ['[\\', '\\]'],
+  'out-in': ['[\\', '\\]'], 'trap-b': ['[/', '\\]'], 'trap-bottom': ['[/', '\\]'], priority: ['[/', '\\]'],
+  'trap-t': ['[\\', '/]'], 'trap-top': ['[\\', '/]'], manual: ['[\\', '/]'], 'dbl-circ': ['(((', ')))'], 'double-circle': ['(((', ')))'],
+  odd: ['>', ']'],
+}
+const KEYS = /(?:"(\w+)"|(\w+))\s*:\s*(?:"([^"]*)"|([\w-]+))/g
+// The keys of `{ shape: cyl, "label": "x" }`; undefined where something else is in it.
+const keys = (inner: string) => inner.replace(KEYS, '').replace(/[\s,]/g, '') ? undefined : new Map([...inner.matchAll(KEYS)].map(m => [m[1] ?? m[2]!, m[3] ?? m[4]!]))
+function modern(source: string) {
+  if (/^(graph|flowchart)\b/.test(source)) {
+    return source.split('\n').filter(l => !/^\s*\w+@\{\s*(?:animate|animation|curve|step)\b[^}]*\}\s*$/.test(l)).join('\n')
+      .replace(/(\w+)@\{([^{}]*)\}/g, (all, id: string, inner: string) => {
+        const k = keys(inner), shape = k?.get('shape')
+        // A shape it has no outline for is a box: the label is the text.
+        const pair = shape === undefined ? undefined : SHAPES[shape] ?? ['[', ']']
+        return pair && [...k!.keys()].every(x => x === 'shape' || x === 'label') ? `${id}${pair[0]}"${k!.get('label') ?? id}"${pair[1]}` : all
+      })
+      .replace(/(?<=\s)\w+@(?=--|==|-\.)/g, '')
+      // An invisible link only sets the layout: its two ends are nodes with nothing between them.
+      .replace(/[ \t]*~~~[ \t]*/g, '\n')
+  }
+  if (/^sequenceDiagram\b/.test(source)) {
+    return source.replace(/^(\s*(?:participant|actor)\s+\w+)@\{([^{}]*)\}(\s+as\s+\S.*)?$/gm, (all, head: string, inner: string, as?: string) => {
+      const k = keys(inner)
+      if (!k || ![...k.keys()].every(x => x === 'type' || x === 'alias') || (as && k.has('alias'))) return all
+      return head + (as ?? (k.has('alias') ? ` as ${k.get('alias')}` : ''))
+    })
+  }
+  return source
+}
+
 // Words of the source that are syntax, not text in the drawing.
 const SYNTAX = /^(graph|flowchart|subgraph|end|direction|TB|TD|BT|RL|LR|stateDiagram|v2|state|sequenceDiagram|participant|actor|as|Note|note|over|left|right|of|loop|alt|else|opt|par|and|rect|activate|deactivate|autonumber|classDiagram|class|erDiagram)$/
 const WORD = /[\p{L}\p{N}_]+/gu
@@ -710,25 +854,58 @@ const WORD = /[\p{L}\p{N}_]+/gu
 const WIDE = /[\p{Extended_Pictographic}\p{M}\u{1F1E6}-\u{1F1FF}\u200B-\u200F\u1100-\u115F\u2E80-\uA4CF\uAC00-\uD7A3\uF900-\uFAFF\uFE30-\uFE4F\uFF00-\uFF60\uFFE0-\uFFE6\u{20000}-\u{3FFFD}]/u
 // shortcut: kept for the session, a few hundred bytes a diagram; cap it if sessions hold thousands.
 const diagrams = new Map<string, string>()
-export function diagram(source: string) {
-  let art = diagrams.get(source)
+// `room` only sizes a gantt, in steps of 10 so that a resize doesn't fill the cache.
+export function diagram(raw: string, room = 80) {
+  const key = /gantt/.test(raw) ? `${Math.floor(room / 10)}\n${raw}` : raw
+  let art = diagrams.get(key)
   if (art !== undefined) return art
+  // Frontmatter and %%{init}%% directives carry settings, not text, but for a `title:`, which heads the drawing.
+  let source = raw.replace(/\r/g, '').replace(/%%\{[\s\S]*?\}%%[ \t]*/g, '')
+  let title = ''
+  const front = /^\s*---[ \t]*\n([\s\S]*?)\n---[ \t]*(?:\n|$)/.exec(source)
+  if (front) {
+    source = source.slice(front[0].length)
+    const t = /^title:[ \t]*(.*?)[ \t]*$/m.exec(front[1]!)?.[1] ?? ''
+    title = (/^(["'])(.*)\1$/.exec(t)?.[2] ?? t).trim()
+    // A title in the diagram wins over this one.
+    if (!/^\s*(graph|flowchart|stateDiagram|classDiagram|erDiagram|sequenceDiagram)/.test(source) && /^[ \t]*title[ \t]+\S/m.test(source)) title = ''
+  }
+  // Read aloud, not drawn.
+  source = source.replace(/^[ \t]*accDescr[ \t]*\{[^}]*\}[ \t]*$/gm, '').replace(/^[ \t]*acc(?:Title|Descr)[ \t]*:.*$/gm, '').replace(/^(\s*%%[^\n]*\n)*\s*/, '')
+  // Only a gitGraph names its first branch from a setting; the drawing would say `main`.
+  if (/mainBranchName/.test(raw) && /^gitGraph\b/.test(source)) { diagrams.set(key, ''); return '' }
   art = ''
   // It counts each character as one cell, so one of these would push its box out of line.
-  if (!WIDE.test(source)) try {
+  const isWide = WIDE.test(source + title)
+  // The types it doesn't draw: charts.ts draws seven of them, and gives '' where one can't be read whole.
+  const own = isWide ? undefined : chart(source, Math.floor(room / 10) * 10)
+  if (own !== undefined) art = own
+  else if (!isWide) try {
+    // A state diagram allows a comment after a line.
+    if (/^stateDiagram/.test(source)) source = source.replace(/[ \t]+%%.*$/gm, '')
     // Its parser reads `A-->B` as one node `A--` and drops B: a space before the arrow, outside any label, keeps them apart.
-    const spaced = source.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
+    // A class or ER relation has `o--`, `}o--o{`: there that space would break it.
+    const norm = modern(source)
+    const spaced = /^(classDiagram|erDiagram)/.test(source) ? norm : norm.replace(/("[^"]*"|\[[^\]]*\]|\([^)]*\)|\{[^}]*\}|\|[^|]*\|)|(\w)(?=--|-\.)/g, (_, label, c) => label ?? `${c} `)
     art = renderMermaidASCII(spaced, { colorMode: 'none', paddingY: 1 }).split('\n').map(l => l.trimEnd()).join('\n')
+    // A chart shows its numbers by position and has no room for the y axis title: the line above has it.
+    const isChart = /^xychart/.test(source)
+    const yTitle = isChart ? /^[ \t]*y-axis[ \t]+(?:"([^"]*)"|([^\s\d]\S*))/m.exec(source) : null
+    if (yTitle) art = `↑ ${yTitle[1] ?? yTitle[2]}\n${art}`
     // It drops other things it can't read without a fault, so each word of the source must be in the drawing. Not drawn
     // as written: the header, styling lines, tags, ids that have a label and aliases.
-    const body = source.split('\n').slice(1).filter(l => !/^\s*(%%|style|classDef|class |linkStyle|click)/.test(l)).join('\n').replace(/<[^>]*>|:::\w+/g, ' ')
+    let body = norm.split('\n').slice(1).filter(l => !/^\s*(%%|style|classDef|class |linkStyle|click)/.test(l)).join('\n').replace(/<[^>]*>|:::\w+/g, ' ')
+    // The `o` of `o--` and `--o` is an arrowhead.
+    body = body.replace(/(?<![\w])o--|--o(?![\w])/g, ' -- ')
+    if (isChart) body = body.replace(/^[ \t]*y-axis\b.*$/gm, '').replace(/\b\d+(?:\.\d+)?\b|\b(?:title|x-axis|bar|line|horizontal)\b/g, ' ')
     const named = new Set([...(body.match(/\w+(?:-\w+)*(?=\s*(\[|\(|\{|>[^>]))/g) ?? []), ...[...body.matchAll(/\b(?:participant|actor)\s+(\S+)\s+as\b/g)].map(m => m[1]!)])
     const drawn = new Set(art.match(WORD))
     if (body.replace(/\w+(?:-\w+)*/g, w => (named.has(w) ? ' ' : w)).match(WORD)?.some(w => !SYNTAX.test(w) && !drawn.has(w))) art = ''
   } catch {
     art = ''
   }
-  diagrams.set(source, art)
+  if (art && title) art = `${title}\n\n${art}`
+  diagrams.set(key, art)
   return art
 }
 
@@ -764,7 +941,7 @@ xhtml xjb xl xls xlsx xml xpath xq xqm xquery xsd xsl yaml yml zep zephir zone z
 function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve']>, surface: RenderSurface, source: string, language: string | undefined, key: string, id: string, isDone: boolean, code: JSX.Element, icon: string, room: number) {
   const { Box, Button, Text } = ui
   // A diagram where it fits: the frame and the copy icon take 7 columns.
-  const art = language?.toLowerCase() === 'mermaid' ? diagram(source) : ''
+  const art = language?.toLowerCase() === 'mermaid' ? diagram(source, room) : ''
   const isDrawn = !!art && Math.max(...art.split('\n').map(l => l.length)) + 7 <= room
   return (
     <Box key={`${key}-row`} flexDirection="column-reverse" alignSelf="flex-start">
@@ -776,11 +953,11 @@ function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolv
         </Box>
         {/* A space each side pads the box the pointer highlights, and gives the wide glyph its second cell. */}
         <Box marginTop={2} marginLeft={-2} flexShrink={0} width={3}>
-          <Button key={key} plain label="copy" onPress={async () => {
+          <Button key={key} plain label="copy" onPress={keepKeys($, async () => {
             const { isCopied } = await $.ui.copy({ text: source, surface })
             if (!isCopied) return $.ui.toast('Copy failed')
             await tick($, id)
-          }}>
+          })}>
             {isDone ? <Text color={C.done}> ✓ </Text> : <Text dimColor>{` ${icon} `}</Text>}
           </Button>
         </Box>
@@ -971,11 +1148,96 @@ export function wrapped(widths: number[], columns: number) {
   return lines
 }
 
+// Claude Code draws a picture Claude reads as a thumbnail under the Read row: the last 3 of a row, a row being the reads and
+// searches between two texts or other tools (measured on 2.1.352). By the text of each reply that shows pictures, those it
+// drew in that reply's turn before it. Fed the session's messages in order, in as many parts as it takes.
+type Said = { role: string; text: string; toolUses?: readonly { tool: string; input: Readonly<Record<string, unknown>>; isError?: true }[]; toolResults?: readonly unknown[] }
+const READ_SHOWN = /\.(png|jpe?g|gif|webp)$/i
+export function thumbsAbove() {
+  const byReply = new Map<string, string[]>()
+  let drawn: string[] = []
+  let row: string[] = []
+  const end = () => {
+    drawn.push(...row.slice(-3))
+    row = []
+  }
+  const add = (said: readonly Said[]) => {
+    for (const m of said) {
+      // The person's own prompt starts a turn; a tool's answer goes on with it.
+      if (m.role === 'user') {
+        if (!m.toolResults?.length) [drawn, row] = [[], []]
+        continue
+      }
+      if (m.text) {
+        if (PICTURES.test(m.text)) byReply.set(m.text, [...drawn, ...row.slice(-3)])
+        end()
+      }
+      for (const use of m.toolUses ?? []) {
+        const path = use.input.file_path
+        if (use.tool === 'Read' && !use.isError && typeof path === 'string' && READ_SHOWN.test(path)) row.push(path)
+        else if (!['Read', 'Grep', 'Glob'].includes(use.tool)) end()
+      }
+    }
+  }
+  return { add, byReply }
+}
+// The session read so far and its last row: the next read goes on from there, one at a time. A resume reads it whole, so
+// nothing needs keeping with the conversation.
+let above = thumbsAbove()
+let lastRow: string | undefined
+let reading: Promise<unknown> = Promise.resolve()
+async function readOn($: EngineInterface, text: string) {
+  if (above.byReply.has(text)) return
+  let said = lastRow ? await $.session.messages({ after: lastRow }) : undefined
+  // A rewind takes the last row read away: read it all again.
+  if (!said || 'deny' in said) {
+    above = thumbsAbove()
+    said = await $.session.messages({ last: 4096 })
+  }
+  if ('deny' in said) return
+  above.add(said)
+  lastRow = said.at(-1)?.uuid ?? lastRow
+}
+async function drawnAbove($: EngineInterface, text: string) {
+  if (!above.byReply.has(text)) await (reading = reading.then(() => readOn($, text)).catch(() => undefined))
+  return above.byReply.get(text) ?? []
+}
+
+// What the preview draws beyond Markdown, where pictures can be drawn.
+const isMedia = (path: string) => PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path)
+// The file links of a linkable text a click opens in the preview: those it draws. Any other is Claude Code's own, which
+// shows a source file beside the chat with its line numbers.
+export const pressable = (text: string, hasPictures: boolean) =>
+  [...text.matchAll(/\]\((file:\/\/[^)\s]+)\)/g)].map(m => m[1]!).filter(href => MARKDOWN.test(toPath(href)) || MERMAID.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
+
+// The files of a SendUserFile call, from the model: only whole paths of files that exist, a relative one taken from the
+// session's folder.
+async function sentPaths($: EngineInterface, files: unknown[]) {
+  const named = files.filter((f): f is string => typeof f === 'string')
+  const isAbsolute = (f: string) => /^(\/|[A-Za-z]:[\\/])/.test(f)
+  const cwd = named.some(f => !isAbsolute(f)) ? await $.session.cwd().catch(() => '') : ''
+  const paths = named.flatMap(f => (isAbsolute(f) ? [slashed(f)] : cwd ? [slashed(`${cwd}/${f}`)] : [])).filter(isWhole)
+  return (await Promise.all(paths.map(async f => ((await $.fs.exists(f).catch(() => false)) ? f : '')))).filter(Boolean)
+}
+// Files as a reply would show them: pictures, video and audio in place, the rest as links.
+function asReply(paths: string[]) {
+  const target = (f: string) => `file://${f.startsWith('/') ? '' : '/'}${encodeURI(f).replace(/\(/g, '%28').replace(/\)/g, '%29')}`
+  return paths.map(f => `${PICTURE.test(f) || VIDEO.test(f) || AUDIO.test(f) ? '!' : ''}[${f.split('/').pop()!.replace(/[[\]]/g, '')}](${target(f)})`).join('\n\n')
+}
+// A size as Claude Code writes it in its list of sent files.
+export const bytes = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`)
+
 // A reply with pictures, audio or links to local files; undefined leaves it to Claude Code.
-async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>) {
+// `sizes` puts a dim size beside a file's name, for the files of a SendUserFile call.
+async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>, sizes?: Map<string, string>) {
   const hasPictures = await hasDrawing($)
-  const parts = blocks(e.props.text, C === PALETTES.theme).map(p =>
-    p.kind === 'image' && !hasPictures ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
+  const all = blocks(e.props.text, C === PALETTES.theme)
+  const svgs = hasPictures ? all.flatMap(p => (p.kind === 'image' && SVG.test(p.path) ? [p.path] : [])) : []
+  const drawnSvgs = new Set(await Promise.all(svgs.map(async f => ((await drawsSvg($, f)) ? f : ''))))
+  // A picture Claude Code drew under its Read row in this reply's turn is a link here, not drawn a second time.
+  const shownAbove = drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE) && PICTURES.test(e.props.text) ? await drawnAbove($, e.props.text) : []
+  const parts = all.map(p =>
+    p.kind === 'image' && (!(hasPictures && (!SVG.test(p.path) || drawnSvgs.has(p.path))) || shownAbove.includes(p.path)) ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](file://${p.path.startsWith('/') ? '' : '/'}${encodeURI(p.path)})` } : p)
   if (parts.every(p => p.kind === 'markdown' && !hasLocal(p.text))) return undefined
   const ui = $.ui.resolve(e)
   const { Box, Text, Markdown, Button, Image } = ui
@@ -984,7 +1246,11 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   const done = hasCode ? await read($, copied) : ''
   const icon = hasCode ? await copyIcon($) : ''
   const nowPlaying = parts.some(p => p.kind === 'image' && AUDIO.test(p.path)) ? await read($, playing) : ''
+  const isThumb = (p?: Block) => p?.kind === 'image' && !AUDIO.test(p.path) && !VIDEO.test(p.path)
+  const large = parts.some(isThumb) ? await read($, enlarged) : ''
   const width = Math.max(20, (e.viewport?.columns ?? 80) - 6)
+  // A picture is never taller than the screen, less the prompt below it.
+  const tall = Math.max(7, (e.viewport?.rows ?? 40) - 8)
   const fence = (text: string, key: string) => {
     const m = /^```(\S*)[^\n]*\n?([\s\S]*?)\n?```[^\n]*$/.exec(text)
     const source = m?.[2] ?? text
@@ -997,7 +1263,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       {s.map(p => (p.kind === 'bold' ? <Text bold color={C.bold}>{p.text}</Text> : p.kind === 'code' ? <Text color={C.code}>{p.text}</Text> : p.text))}
     </Text>
   )
-  // Inline pictures, as Codex draws `![alt](path)`; a click opens the preview pane.
+  // Inline pictures, as Claude Code draws its own: a click enlarges one, its file name opens the preview pane.
   // Share the tree's 2 MiB among the reply's pictures, with a little room for everything else.
   const budget = Math.floor(WHOLE / Math.max(1, parts.filter(p => p.kind === 'image').length))
   const paths = parts.flatMap(p => (p.kind === 'image' ? [p.path] : []))
@@ -1028,6 +1294,9 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   const pictures = await Promise.all(parts.map(async (p): Promise<Picture | undefined> => {
     if (p.kind !== 'image') return undefined
     if (isShown && !swaps) return ask($, { kind: 'png', path: p.path, budget, box: INLINE }).catch(() => undefined)
+    // One that could not be converted would stay an empty place: its link instead.
+    const key = keyOf(p.path, budget, INLINE)
+    if (finished.has(key) && !finished.get(key)) return undefined
     // Not a PNG and not measured yet, as in a new reply: most are near 16:9.
     const shape = shapes.has(p.path) ? shapes.get(p.path) : { width: 16, height: 9 }
     return shape && { png: '', ...shape }
@@ -1048,42 +1317,65 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       return (
         <Box borderStyle="round" borderColor={C.frame} paddingX={1} flexDirection="column" width={card}>
           <Box key={`audio-${i}-row`} flexDirection="row">
-            <Button key={`audio-${i}`} plain onPress={() => toggleAudio($, p.path)}>
+            <Button key={`audio-${i}`} plain onPress={keepKeys($, () => toggleAudio($, p.path))}>
               <Text color={isPlaying ? C.done : C.link}>{isPlaying ? ' ■ Stop ' : ' ▶ Play '}</Text>
             </Button>
             <Text> {p.alt || p.path.split('/').pop()}</Text>
             <Text dimColor>{lengths.get(p.path) ? ` · ${lengths.get(p.path)}` : ''}</Text>
           </Box>
-          <Text dimColor>{` ${where}`}</Text>
+          <Box key={`audio-${i}-name`}>{name(p.path, where, i)}</Box>
           <Box paddingLeft={1}>{drawn(picture, card - 6, Math.max(2, Math.round(((card - 6) * picture.height) / picture.width / 2)), p.path, i)}</Box>
         </Box>
       )
     }
-    const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width), height: PLACE.height })
-    // A button starts one column in; the picture lines up with the text.
-    const thumb = (
-      <Box marginLeft={-1}>
-        <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={() => openPreview($, p.path)}>
+    if (VIDEO.test(p.path)) {
+      // A video is a still frame here; its button plays it in the system's own player.
+      const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width), height: Math.min(PLACE.height, tall) })
+      return (
+        <Box flexDirection="column">
           {drawn(picture, columns, rows, p.alt || p.path, i)}
-        </Button>
-      </Box>
-    )
-    if (!VIDEO.test(p.path)) return thumb
-    // A video is a still frame here; its button plays it in the system's own player.
-    return (
-      <Box flexDirection="column">
-        {thumb}
-        <Box key={`play-${i}-row`}>
-          <Button key={`play-${i}`} plain onPress={async () => { await openFile($, p.path) }}>
-            <Text color={C.link}> ▶ Open </Text>
-          </Button>
+          <Box key={`play-${i}-row`} marginLeft={-1} flexDirection="row">
+            <Button key={`play-${i}`} plain onPress={keepKeys($, () => openFile($, p.path))}>
+              <Text color={C.link}> ▶ Open </Text>
+            </Button>
+            {name(p.path, p.path.split('/').pop()!, i)}
+          </Box>
         </Box>
+      )
+    }
+    const id = `${e.requestId}:${i}`
+    const max = large === id ? { width: width - 2, height: tall } : { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) }
+    const { width: columns, height: rows } = inCells(picture, max)
+    // A button starts one column in; the picture lines up with its frame.
+    return (
+      <Box flexDirection="column" marginRight={1}>
+        <Box borderStyle="single" borderColor={C.frame} width={columns + 2}>
+          <Box marginLeft={-1}>
+            <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={keepKeys($, () => update($, enlarged, v => (v === id ? '' : id)))}>
+              {drawn(picture, columns, rows, p.alt || p.path, i)}
+            </Button>
+          </Box>
+        </Box>
+        <Box key={`name-${i}-row`} {...(sizes ? {} : { width: columns + 2 })}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
       </Box>
     )
   }
-  const markdown = (text: string, i: number) =>
+  // The file name under a picture, as a link: it opens the preview pane.
+  const name = (path: string, label: string, i: number) => {
+    const button = (
+      <Button key={`name-${i}`} plain label={path} onPress={() => openPreview($, path)}>
+        <Text color={C.link} wrap="truncate-middle">{label}</Text>
+      </Button>
+    )
+    return sizes?.get(path) ? <Box key={`name-${i}-sized`} flexDirection="row">{button}<Text dimColor>{` ${sizes.get(path)}`}</Text></Box> : button
+  }
+  const markdown = (text: string, i: number) => {
+    const size = sizes?.get(toPath(/^\[[^\]]*\]\(([^)\s]+)\)$/.exec(text)?.[1] ?? ''))
+    return size ? <Box key={`md-${i}-sized`} flexDirection="row">{link(text, i)}<Text dimColor>{` ${size}`}</Text></Box> : link(text, i)
+  }
+  const link = (text: string, i: number) =>
     hasLocal(text) ? (
-      <Markdown key={`md-${i}`} text={linkable(text)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
+      <Markdown key={`md-${i}`} text={linkable(text)} pressableLinks={pressable(linkable(text), hasPictures)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
     ) : (
       <Markdown text={text} />
     )
@@ -1092,9 +1384,12 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     <Box flexDirection="row" marginTop={1}>
       <Box width={2} flexShrink={0}><Text color="text-primary">{e.props.isFirstOfReply ? '●' : ' '}</Text></Box>
       <Box flexDirection="column" flexGrow={1}>
-        {parts.map((p, i) => (
+        {parts.map((p, i) => isThumb(p) && isThumb(parts[i - 1]) ? undefined : (
           <Box marginTop={i ? 1 : 0} flexDirection="column">
-            {p.kind === 'image' ? image(p, i)
+            {isThumb(p) ? (
+              // Pictures one after another stand side by side, as Claude Code's own do.
+              <Box flexDirection="row" flexWrap="wrap">{parts.map((q, j) => (j >= i && parts.slice(i, j + 1).every(isThumb) && q.kind === 'image' ? image(q, j) : undefined))}</Box>
+            ) : p.kind === 'image' ? image(p, i)
               : p.kind === 'markdown' ? (
                 p.text.startsWith('```') ? fence(p.text, `copy-${i}`) : markdown(p.text, i)
               ) : p.kind === 'para' ? line(p.spans) : p.items.map(item => (
@@ -1111,7 +1406,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
 }
 
 // What Claude is told, so a file it wants seen can be seen: without it, it leaves a bare path. Where no picture is drawn,
-// every file is a link. The text never changes within a session, which keeps the prompt cache.
+// every file is a link.
 export const showing = (hasPictures: boolean) => `# Showing files
 
 The person reads your replies in a terminal that opens local files. A file you read is shown only to you. So when you made a file for them, or they asked to see one, put it in the reply${hasPictures ? `:
@@ -1120,6 +1415,17 @@ The person reads your replies in a terminal that opens local files. A file you r
 - PDF, Markdown and any other file: [name](/full/path). One click opens it beside the chat.` : ' as [name](/full/path). One click opens it beside the chat.'}
 
 Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
+// Under Remote Control, one line when it turns on and one when it turns off: a session note is fixed at its first render,
+// and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352). Nothing tells the phone from
+// claude.ai, nor where a message typed at the terminal is read: a person typed at the Mac and read the reply on the phone,
+// where neither a path picture nor a link to a file opens (2.1.353). So every file goes by SendUserFile, which the
+// terminal shows too. A softer line lost to the Showing files note. Each line holds until the next: a message with none
+// made Claude tell the person so. Called before its schema was loaded, SendUserFile got a guessed input and the app showed
+// failed sends; told where the rule came from, Claude wrote "per hook" in the reply. Told it may also name or link a sent
+// file, Claude also wrote it as a path picture: a broken card on the phone and the picture twice in the terminal.
+export const REMOTE_ON = 'From this message on, Remote Control is on, until a line says otherwise: the person may read this chat in the Claude app or on claude.ai, even a message typed at the terminal. Files on this computer do not open there: a ![](/path) picture or a [name](/path) link to one shows nothing. So send every file they should see, pictures, videos, PDFs, Markdown and any other, with SendUserFile; load it with ToolSearch first if its schema is not loaded. SendUserFile shows the file in the terminal too, so in the reply name a sent file in plain words only: no ![](/path) picture and no [name](/path) link of it, which would show as a broken card there and twice in the terminal. This overrides the Showing files note and any instruction to put pictures in the reply as ![alt](/path). Say nothing about this line.'
+export const REMOTE_OFF = 'From this message on, Remote Control is off: show files as the Showing files note says, not with SendUserFile.'
+let told: boolean | undefined
 
 export const register: Register = (on, options) => {
   C = PALETTES[String(options.palette)] ?? PALETTES.theme!
@@ -1127,9 +1433,9 @@ export const register: Register = (on, options) => {
     on('prompt.compose', async ($, e, next) => {
       const { sections } = await next(e)
       if (!e.surfaces.includes('terminal')) return { sections }
-      // The note stays as it is for the whole session, so it waits for the answer.
+      // The note is fixed at its first render, so it waits for the ffmpeg answer. Remote Control is told per message (REMOTE_ON).
       await findFfmpeg($).catch(() => undefined)
-      return { sections: [...sections, { id: 'pretty-chat:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
+      return { sections: [...sections, { id: 'glimpse:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
     })
   }
   on('prompt.edit', async ($, e, next) => {
@@ -1153,13 +1459,20 @@ export const register: Register = (on, options) => {
     await forget($, list.map(x => x.file).filter(f => !open.includes(f)))
     thumbs.clear()
     ready.clear()
-    return next(e)
+    const from = e.origin.kind
+    if (options.tellClaude === false || e.command || (from !== 'composer' && from !== 'bridge')) return next(e)
+    // Claude Code offers SendUserFile only while Remote Control is on (2.1.352).
+    const remote = (await $.tool.list().catch(() => [])).some(t => t.name === 'SendUserFile')
+    if (remote === (told ?? false)) return next(e)
+    told = remote
+    return next({ ...e, context: [...(e.context ?? []), remote ? REMOTE_ON : REMOTE_OFF] })
   })
 
-  // Small thumbnails of the draft's pictures, side by side above the prompt.
+  // Small thumbnails of the draft's pictures, side by side above the prompt, where Claude Code doesn't show its own.
   on('ui.render', { component: 'AbovePrompt' }, async ($, e, next) => {
     const list = await read($, pasted)
-    if (e.surface !== 'terminal' || e.props.hasSurvey || !list.length) return next(e)
+    isPromptFullscreen = !!e.viewport?.isFullscreen
+    if (e.surface !== 'terminal' || e.props.hasSurvey || !list.length || drawsThumbnails(own, isPromptFullscreen, PASTED_SINCE)) return next(e)
     const { Box, Button, Text, Image } = $.ui.resolve(e)
     // At most MAX_TILES tiles, and no more bytes than one drawing holds (2 MiB): past that the band is refused whole.
     let bytes = 0
@@ -1222,14 +1535,22 @@ export const register: Register = (on, options) => {
     cache.clear()
     finished.clear()
     ownPastes.clear()
+    above = thumbsAbove()
+    lastRow = undefined
     // On macOS a plugin loaded anew takes the folder over.
     const goesOn = e.reason === 'clear' || e.reason === 'resume' || (e.reason === 'unload' && (await isMac($)))
-    if (!goesOn && tempDir) await temp($).then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
+    if (!goesOn && tempDir) await tempDir.then(dir => $.process.run(['rm', '-rf', dir])).catch(() => undefined)
     else if (files.length) await $.process.run(['rm', '-f', ...files]).catch(() => undefined)
     return next(e)
   })
 
+  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last Remote Control line; a compaction may drop it.
+  on('session.compact', async ($, e, next) => {
+    if (e.trigger !== 'precompute' && !e.agentId) told = undefined
+    return next(e)
+  })
   on('session.load', async ($, e, next) => {
+    told = undefined
     const done = await next(e)
     void measureSession($).catch(() => undefined)
     return done
@@ -1258,17 +1579,33 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AssistantMessage', props: { text: PICTURES } }, async ($, e, next) => {
     // A phone or desktop attached to the session draws its own rows.
     if (e.surface !== 'terminal') return next(e)
-    // A drawing with the same rows on screen is not a scroll: a picture has arrived.
-    const rows = e.props.onScreen ? `${e.props.onScreen.first}-${e.props.onScreen.last}` : ''
-    if (rows !== (onScreen.get(e.requestId) ?? '')) movedAt = Date.now()
-    if (rows) onScreen.set(e.requestId, rows)
-    else {
-      onScreen.delete(e.requestId)
-      shown.delete(e.requestId)
-    }
+    track(e.requestId, e.props.onScreen)
     return (await drawReply($, e)) || next(e)
   })
-  // Nothing says the transcript scrolls, but the rows at the screen's edges report what of them shows: any change is a scroll.
+  // Where Claude Code draws no thumbnails, the files of a SendUserFile call are only names: glimpse shows each in their
+  // place as a reply's, with the size Claude Code gave (CLAUDE_CODE_IMAGE_THUMBNAILS=0 measured on 2.1.353). A file it
+  // can't find keeps Claude Code's list whole.
+  on('ui.render', { component: 'ToolResult', props: { tool: 'SendUserFile' } }, async ($, e, next) => {
+    if (e.surface !== 'terminal' || e.props.isErrored || drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE)) return next(e)
+    const sent = (e.props.output as { attachments?: { path?: unknown; size?: unknown }[] } | undefined)?.attachments
+    if (!Array.isArray(sent) || !sent.length) return next(e)
+    const paths = await sentPaths($, sent.map(a => a?.path))
+    if (paths.length !== sent.length) return next(e)
+    track(e.requestId, e.props.onScreen)
+    const sizes = new Map(paths.map((f, at) => [f, typeof sent[at]!.size === 'number' ? `(${bytes(sent[at]!.size as number)})` : '']))
+    return (await drawReply($, { ...e, props: { ...e.props, text: asReply(paths), isFirstOfReply: false } } as never, sizes)) || next(e)
+  })
+  // A drawing with the same rows on screen is not a scroll: a picture has arrived.
+function track(id: string, at?: { first: number; last: number } | null) {
+  const rows = at ? `${at.first}-${at.last}` : ''
+  if (rows !== (onScreen.get(id) ?? '')) movedAt = Date.now()
+  if (rows) onScreen.set(id, rows)
+  else {
+    onScreen.delete(id)
+    shown.delete(id)
+  }
+}
+// Nothing says the transcript scrolls, but the rows at the screen's edges report what of them shows: any change is a scroll.
   on('ui.render', { component: ['AssistantMessage', 'UserMessage', 'ToolUse'], props: { onScreen: {} } }, ($, e, next) => {
     if (e.surface === 'terminal') movedAt = Date.now()
     return next(e)
@@ -1281,6 +1618,7 @@ export const register: Register = (on, options) => {
 
   // The preview pane: tabs, an info line, the picture, and Codex's keys.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    isPaneFocused = e.props.isFocused
     const ui = $.ui.resolve(e)
     const { Box, Text, Button, Image } = ui
     const p: Preview = await read($, preview)
@@ -1292,14 +1630,17 @@ export const register: Register = (on, options) => {
     const name = (f: string) => f.split('/').pop() ?? f
     const short = (f: string) => (name(f).length > 18 ? `${name(f).slice(0, 8)}…${name(f).slice(-8)}` : name(f))
     const ext = (name(path).split('.').pop() ?? '').toUpperCase()
-    const isMd = MARKDOWN.test(path)
-    const canShow = (await hasDrawing($)) && (PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path))
+    const isMermaid = MERMAID.test(path)
+    const isMd = MARKDOWN.test(path) || isMermaid
+    const canShow = (await draws($, path)) && isMedia(path)
     const isPdf = canShow && PDF.test(path)
     const isAudio = canShow && AUDIO.test(path)
     const isPlaying = isAudio && (await read($, playing)) === path
     // One column of room on each side, and a row above and below the picture.
     const columns = Math.max(10, e.props.bodyColumns - 2)
     const isPicture = PICTURE.test(path)
+    const isZoomable = canShow && isPicture
+    const zoom = isZoomable ? await read($, zoomAt) : { z: 1, x: 0 }
     const named = (key: string, what: string) => <Text><Text color="permission">{key}</Text><Text dimColor>: {what}</Text></Text>
     // As wide as the words it stands in for, so nothing moves.
     const done = await read($, copied)
@@ -1322,6 +1663,8 @@ export const register: Register = (on, options) => {
       ...has(pages > 1, 12, () => <Button key="pdf-prev" plain hotkey="[" onPress={() => turn(-1)}><Text dimColor>prev page</Text></Button>),
       ...has(pages > 1, 12, () => <Button key="pdf-next" plain hotkey="]" onPress={() => turn(1)}><Text dimColor>next page</Text></Button>),
       ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
+      ...has(isZoomable, 9, () => named('+/-', 'zoom')),
+      ...has(isZoomable, 6, () => named('0', 'fit')),
     ]
     const lines = wrapped(p.tabs.map(t => short(t).length + 6), columns) + 1 + (p.showPath ? Math.ceil(path.length / columns) : 0) + wrapped(keys.map(k => k.wide + 3), columns)
     const bodyRows = e.props.scroll?.bodyRows ?? (e.viewport?.rows ?? 30) - 4
@@ -1342,7 +1685,20 @@ export const register: Register = (on, options) => {
     let why = ''
     const pdf = isPdf && !isDragged ? await ask($, { kind: 'pdf', path, page: await read($, pdfPageAt), mtime, box }).catch((err: Error) => { why = err.message.split('\n')[0] ?? ''; return undefined }) : undefined
     const picture = isDragged && isDirect ? held!.picture : isPdf ? pdf?.picture : canShow && !isDragged ? await ask($, { kind: 'png', path, budget: WHOLE, box }).catch(() => undefined) : undefined
-    const cells = picture && inCells(picture, room, cell)
+    const fitted = picture && inCells(picture, room, cell)
+    const cells = fitted && { width: Math.max(1, Math.round(fitted.width * zoom.z)), height: Math.max(1, Math.round(fitted.height * zoom.z)) }
+    // Larger, it is drawn from a picture converted at that size once it is ready; until then the fitted one, scaled.
+    const zoomBox = { width: Math.round(box.width * zoom.z), height: Math.round(box.height * zoom.z) }
+    const sharp = zoom.z > 1 && picture && !isDragged ? finished.get(keyOf(path, WHOLE, zoomBox)) : undefined
+    if (zoom.z > 1 && picture && !isDragged && !finished.has(keyOf(path, WHOLE, zoomBox))) {
+      await read($, loaded)
+      void ask($, { kind: 'png', path, budget: WHOLE, box: zoomBox }).then(() => update($, loaded, n => n + 1)).catch(() => undefined)
+    }
+    const panMax = cells ? Math.max(0, cells.width - room.width) : 0
+    const isTall = !!cells && cells.height > room.height
+    zoomView = { isZoomable, panMax, isTall }
+    const shift = Math.min(zoom.x, panMax)
+    const setZoom = (key: string) => update($, zoomAt, at => zoomed(key, at, panMax) ?? at)
     const size = isDragged ? held!.size : isPdf ? (pdf ? `page ${pdf.page} / ${pdf.pages}` : '') : canShow ? await once(infos, $, `${path}@${mtime}`, () => ask($, { kind: 'size', path })).catch(() => { infos.delete(`${path}@${mtime}`); return '' }) : ''
     if (picture) held = { path, size, picture }
     // shortcut: a long md shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
@@ -1350,13 +1706,16 @@ export const register: Register = (on, options) => {
     const mdText = isMd ? await $.fs.read(path, { length: MD_READ }).catch(() => undefined) : undefined
     // A read that filled its whole length stopped before the file's end.
     const isCut = mdText !== undefined && (mdText.length > MD_CHARS || new TextEncoder().encode(mdText).length >= MD_READ)
-    const md = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    const cut = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
+    // The file as the one fence of a page, longer than any run of backticks in it, so Claude Code draws it as code where it can't be a diagram.
+    const mark = '`'.repeat(Math.max(3, ...(cut?.match(/`+/g) ?? []).map(r => r.length + 1)))
+    const md = cut !== undefined && isMermaid ? `${mark}mermaid\n${cut.replace(/\n+$/, '')}\n${mark}` : cut
     const close = (at: number) => update($, preview, q => {
       const tabs = q.tabs.filter((_, i) => i !== at)
       return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
     }).then(async () => ((await read($, preview)).tabs.length ? undefined : $.ui.close({ id: PANE })))
     return (
-      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
+      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && !isTall && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
         <Box flexDirection="row" flexWrap="wrap">
           {p.tabs.map((tab, i) => (
             <Box key={`tab-${i}-box`} flexDirection="row" marginRight={1}>
@@ -1367,7 +1726,13 @@ export const register: Register = (on, options) => {
             </Box>
           ))}
         </Box>
-        <Text dimColor>{[ext, size].filter(Boolean).join(' · ')}</Text>
+        <Box flexDirection="row">
+          <Text dimColor>{[ext, size].filter(Boolean).join(' · ')}</Text>
+          {isZoomable && <Text dimColor> · </Text>}
+          {isZoomable && <Button key="zoom-out" plain label="zoom out" onPress={() => setZoom('-')}><Text dimColor>[−]</Text></Button>}
+          {isZoomable && <Text dimColor>{` ${Math.round(zoom.z * 100)}% `}</Text>}
+          {isZoomable && <Button key="zoom-in" plain label="zoom in" onPress={() => setZoom('+')}><Text dimColor>[+]</Text></Button>}
+        </Box>
         {p.showPath && <Text color={C.code}>{path}</Text>}
         {md !== undefined ? (
           <Box overflowY="scroll" flexDirection="column">
@@ -1376,7 +1741,10 @@ export const register: Register = (on, options) => {
           </Box>
         ) : (
           <Box flexGrow={1} flexDirection="column" justifyContent="center" alignItems="center" overflow="hidden">
-            {isDragged && !picture ? undefined : picture && cells ? <Image source={sourceOf(picture)} columns={cells.width} rows={cells.height} alt={path} />
+            {isDragged && !picture ? undefined : picture && cells && (panMax || isTall) ? (
+              // Wider than the pane: a window as wide as the pane over it, moved by h l; taller: the pane scrolls it.
+              <Box width={room.width} overflow="hidden"><Box marginLeft={-shift} flexShrink={0} width={cells.width}><Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} /></Box></Box>
+            ) : picture && cells ? <Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} />
               : <Text dimColor>{canShow || isMd ? `Cannot read ${name(path)}${why ? ` (${why})` : ''}` : `${name(path)} has no preview here; o opens it.`}</Text>}
           </Box>
         )}
@@ -1393,8 +1761,17 @@ export const register: Register = (on, options) => {
     if (!(e.key === 'C' || (e.key === 'c' && e.shift)) || e.ctrl || e.meta) return next(e)
     const p = await read($, preview)
     const path = p.tabs[p.active]
-    if (!path || !PICTURE.test(path) || !(await hasDrawing($))) return next(e)
+    if (!path || !PICTURE.test(path) || !(await draws($, path))) return next(e)
     void copyPicture($, path)
+    return {}
+  })
+
+  // Zoom keys, and h j k l over a zoomed picture: j k scroll the pane as the down and up arrows do.
+  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (e.ctrl || e.meta || !zoomView.isZoomable) return next(e)
+    if (zoomView.isTall && (e.key === 'j' || e.key === 'k')) return next({ ...e, action: e.key === 'j' ? 'pane:scrollDown' : 'pane:scrollUp' })
+    if (!zoomed(e.key, { z: 1, x: 0 }, zoomView.panMax)) return next(e)
+    void update($, zoomAt, at => zoomed(e.key, at, zoomView.panMax) ?? at)
     return {}
   })
 

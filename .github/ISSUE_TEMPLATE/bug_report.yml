@@ -19,8 +19,8 @@ body:
   - type: input
     id: versions
     attributes:
-      label: Versions of Claude Code and pretty-chat
+      label: Versions of Claude Code and glimpse
       description: "`claude --version` and `claude plugin list`"
-      placeholder: Claude Code 2.1.351, pretty-chat 0.28.0
+      placeholder: Claude Code 2.1.351, glimpse 0.28.0
     validations:
       required: true
