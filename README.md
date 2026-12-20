@@ -2,11 +2,9 @@
 
 <p align="center"><em>See the code, pictures and files Claude talks about, right beside the chat.</em></p>
 
-<p align="center"><sub>glimpse was called pretty-chat before.</sub></p>
-
 <p align="center">
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-89b4fa?style=flat-square" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/Claude%20Code-2.1.352-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.352">
+  <img src="https://img.shields.io/badge/Claude%20Code-2.1.353-89b4fa?style=flat-square" alt="Tested on Claude Code 2.1.353">
   <img src="https://img.shields.io/badge/macOS%20%C2%B7%20Linux%20%C2%B7%20Windows%20%C2%B7%20WSL-89b4fa?style=flat-square" alt="macOS, Linux, Windows and WSL">
 </p>
 
@@ -18,15 +16,9 @@
   <a href="#troubleshooting">Troubleshooting</a>
 </p>
 
-You've spent an hour on a write-up with Claude. You brainstormed. You sent it off to research. You filled in everything it couldn't know. Finally, it's right. And here it is:
+Claude makes a chart and hands you `/private/tmp/claude-…/scratchpad/sales.png`. A diagram arrives as mermaid source, and the screenshot you just pasted is `[Image #1]`. When you read the chat on your phone, the picture is a card that never loads.
 
-```
-/private/tmp/claude-…/scratchpad/report.md
-```
-
-You did all that thinking, and now you're doing the fetching too. Charts are the same errand. So are PDFs. And the screenshot you just pasted? That's `[Image #1]`.
-
-The annoying part of a terminal is everything that isn't plain text. glimpse takes care of that part. Click the report and it opens beside the chat. Charts appear in the reply, and you can see what you paste. You never have to leave.
+glimpse puts those in front of you. The chart is drawn in the reply, the diagram in box lines, and your pasted pictures above the prompt. Click a file Claude links and it opens beside the chat. Under Remote Control, every file Claude shows reaches your phone too.
 
 ![A short tour: a Markdown plan and a PDF open beside the chat, a chart is drawn in the reply, a code block is copied, and three pasted pictures show above the prompt](docs/tour.gif)
 
@@ -78,17 +70,23 @@ You don't have to ask for it. glimpse adds a short note to Claude's instructions
 
 Each block gets a frame, its language on top and a copy icon beside the first line. One click copies the code and nothing else.
 
-A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by glimpse itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line glimpse can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram.
-
 ![Clicking the copy icon of a code block; it turns into a check mark](docs/code.gif)
+
+### Mermaid as diagrams
+
+A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by glimpse itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line glimpse can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram.
 
 ### Thumbnails of the pictures you paste
 
 Paste or drop several pictures and check them before you send. Click one to see it large; `Shift+C` copies it.
 
-Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. glimpse leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen.
+Claude Code 2.1.346 and later shows its own thumbnail in fullscreen in Ghostty and kitty, tmux inside them included. glimpse leaves the thumbnails to it there, and shows them everywhere else, such as in iTerm2 or outside fullscreen. Set `CLAUDE_CODE_IMAGE_THUMBNAILS` to `0` (under `"env"` in `settings.json`) and glimpse draws every picture itself, pasted and in replies; the "Image in clipboard" hint stays, since it is Claude Code's and has no switch (measured on 2.1.353).
 
 ![Three pasted pictures show as thumbnails; one is opened large and copied](docs/thumbnails.gif)
+
+### Files that reach your phone
+
+With Remote Control on, you may read the chat in the Claude app or on claude.ai, where a file on your computer doesn't open. glimpse has Claude send every file it shows with SendUserFile, so the picture or document arrives on the phone. In the terminal each sent file shows once: the picture, then its name, which opens it beside the chat, and its size.
 
 ### Markdown, rendered
 
@@ -138,6 +136,9 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `o` | Open the file in its own app |
 | `[` `]` | Previous and next PDF page |
 | `1` to `9` | Switch tabs |
+| `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits; `[−]` and `[+]` beside its size do the same with the mouse |
+| `0` | Fit the picture to the preview again |
+| `h` `l`, `←` `→` | Move a zoomed picture left and right; `j` `k`, the arrows up and down and the wheel move it up and down |
 
 If the prompt has text in it, click the preview once before using a key other than `Esc`.
 
@@ -191,7 +192,7 @@ Pictures need a terminal that can draw them:
 
 **Known limit:** in a session where almost every reply holds a picture, a fast scroll can jump now and then.
 
-glimpse is tested on **Claude Code 2.1.352** on macOS, Windows and WSL, and on 2.1.351 on Linux. Older versions may lack the plugin API it uses.
+glimpse is tested on **Claude Code 2.1.353** on macOS, on 2.1.352 on Windows and WSL, and on 2.1.351 on Linux. Older versions may lack the plugin API it uses.
 
 ## Colors
 
@@ -203,11 +204,11 @@ Run `/config` and set glimpse's **Palette**:
 ## What it reads and runs
 
 - **Nothing is sent over the network.**
-- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line goes with a message each time it comes from somewhere else than the last one: from the Claude app or claude.ai, Claude sends files with SendUserFile; typed at the terminal, it shows them as the note says. You can read both in [`register.tsx`](hooks/register.tsx) (`showing`, `FROM_APP`, `FROM_TERMINAL`) and turn them off in `/config`.
+- **Claude's instructions:** one short note on how to show files, about 100 words, in sessions that run in a terminal. While Remote Control is on, one more line when it turns on and one when it turns off: the reply may be read in the Claude app or on claude.ai, where files on your computer don't open, even when you typed the message at the terminal, so Claude sends every file with SendUserFile, which the terminal shows too. You can read them in [`register.tsx`](hooks/register.tsx) (`showing`, `REMOTE_ON`, `REMOTE_OFF`) and turn them off in `/config`.
 - **Files in replies:** when a reply shows a picture, video or audio file as `![alt](/path)`, glimpse reads that file to draw it, without a click. On macOS and Linux it also reads the size of every such file when you resume a session.
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
 - **The file tree:** only while `/tree` is open. It lists the folders it shows, walks the folder once for a search, runs `git status` on this computer every few seconds, and reads the newest rows of the session's transcript once a second to see which files Claude read or changed. With the tree closed it reads nothing, and it never waits on Claude's tool calls.
-- **Claude Code's settings file:** once per session, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.
+- **Claude Code's settings file:** once per session, unless `CLAUDE_CODE_IMAGE_THUMBNAILS` is `0`, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so glimpse doesn't draw the same picture twice. Nothing else from that file reaches glimpse.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where glimpse shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead. This is macOS only.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached. With the file tree open, `git` reads the status of your files.
@@ -237,6 +238,8 @@ claude plugin update glimpse@glimpse
 claude plugin uninstall glimpse
 claude plugin marketplace remove glimpse
 ```
+
+Coming from pretty-chat, glimpse's old name? Remove it first with `claude plugin uninstall pretty-chat` and `claude plugin marketplace remove pretty-chat`, then install glimpse.
 
 ## Contributing
 

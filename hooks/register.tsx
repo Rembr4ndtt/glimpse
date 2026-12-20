@@ -30,6 +30,8 @@ const enlarged = atom({ plugin: 'glimpse', key: 'enlarged' } as const, '')
 const preview = atom({ plugin: 'glimpse', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
 // The PDF page shown, and the active file's modification time: a save redraws the pane.
 const pdfPageAt = atom({ plugin: 'glimpse', key: 'pdfPage' } as const, 1)
+// The preview picture's zoom, as a share of fitting the pane, and how far a wider one is moved left, in columns.
+const zoomAt = atom({ plugin: 'glimpse', key: 'zoom' } as const, { z: 1, x: 0 })
 const seen = atom({ plugin: 'glimpse', key: 'seen' } as const, 0)
 // Counts replies whose pictures are ready: one that drew their empty places reads it, so it is drawn again with them.
 const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
@@ -289,8 +291,9 @@ async function learnTerminal($: EngineInterface) {
   const at = { isTmux: !!(tmux || pane), isRemote: !!ssh, program: program ?? '', term: term ?? '' }
   isDirect = opensFiles(at)
   const client = at.isTmux ? await output($, ['tmux', 'display-message', '-p', '#{client_termname}']).catch(() => '') : ''
-  // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, glimpse draws.
-  const flag = await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
+  // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, glimpse draws. Thumbnails
+  // turned off with the setting make it moot.
+  const flag = setting === '0' ? '' : await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
   // Last: where it fails, as in the test kit, which has no version(), the rest is learned.
   const { version, base } = await $.session.version()
   own = { version: base ?? version, setting: setting ?? '', isGhosttyOrKitty: drawsOwnThumbnails({ ...at, client }), isFlagOn: /true/.test(flag) }
@@ -973,6 +976,32 @@ async function searchFor($: EngineInterface, query: string) {
   await redraw($)
 }
 
+// Ask for the widest dock, about half the screen: the engine caps it at 45% of the terminal.
+const openPane = ($: EngineInterface) => $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
+// Whether the preview held the keys when it was last drawn. A click on a button in a reply hands them to the prompt before
+// the press runs, and the pane is drawn again only after it: so a press that finds this true gives them back.
+let isPaneFocused = false
+const keepKeys = ($: EngineInterface, run: () => unknown) => async () => {
+  if (isPaneFocused && (await $.ui.panes()).some(p => p.id === PANE && p.isPlaced && !p.isFocused)) await openPane($)
+  await run()
+}
+
+const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
+// A zoom key's new zoom: + or = in, - out, 0 fits; h l and the side arrows move a picture wider than the pane, by at most
+// `max` columns. undefined: not a zoom key, or nothing to move.
+export function zoomed(key: string, at: { z: number; x: number }, max: number) {
+  const step = Math.max(0, ZOOMS.indexOf(at.z))
+  if (key === '+' || key === '=') return { ...at, z: ZOOMS[Math.min(ZOOMS.length - 1, step + 1)]! }
+  if (key === '-') return { ...at, z: ZOOMS[Math.max(0, step - 1)]! }
+  if (key === '0') return { z: 1, x: 0 }
+  if (max && (key === 'h' || key === 'left')) return { ...at, x: Math.max(0, at.x - 4) }
+  if (max && (key === 'l' || key === 'right')) return { ...at, x: Math.min(max, at.x + 4) }
+  return undefined
+}
+// What the preview drew last, for its keys: whether its picture zooms, how far it moves sideways, and whether it is taller
+// than the pane, which then scrolls it.
+let zoomView = { isZoomable: false, panMax: 0, isTall: false }
+
 // Opens a file in the preview pane: a new tab, or the one that holds it already. A click in the tree reuses the one tab
 // its clicks keep; a file opened another way that the tab holds stays the person's.
 async function openPreview($: EngineInterface, path: string, via: 'link' | 'tree' | 'tab' = 'link') {
@@ -989,8 +1018,8 @@ async function openPreview($: EngineInterface, path: string, via: 'link' | 'tree
   if (via === 'tree' ? t.tab !== path : via === 'link' && t.tab === path) await update($, fileTree, q => ({ ...q, tab: via === 'tree' ? path : '' }))
   // In a pane too narrow for both, a file opened from a reply is shown instead of the tree.
   if ((await read($, fileTree)).showFiles) await update($, fileTree, q => ({ ...q, showFiles: false }))
-  // Ask for the widest dock, about half the screen: the engine caps it at 45% of the terminal.
-  await $.ui.open({ id: PANE, title: 'Preview', focus: true, closeOnEscape: true, columns: 400 })
+  await update($, zoomAt, () => ({ z: 1, x: 0 }))
+  await openPane($)
 }
 
 // A ```mermaid fence drawn in box-drawing lines by beautiful-mermaid; '' where it can't be drawn whole.
@@ -1291,11 +1320,11 @@ function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolv
         </Box>
         {/* A space each side pads the box the pointer highlights, and gives the wide glyph its second cell. */}
         <Box marginTop={2} marginLeft={-2} flexShrink={0} width={3}>
-          <Button key={key} plain label="copy" onPress={async () => {
+          <Button key={key} plain label="copy" onPress={keepKeys($, async () => {
             const { isCopied } = await $.ui.copy({ text: source, surface })
             if (!isCopied) return $.ui.toast('Copy failed')
             await tick($, id)
-          }}>
+          })}>
             {isDone ? <Text color={C.done}> ✓ </Text> : <Text dimColor>{` ${icon} `}</Text>}
           </Button>
         </Box>
@@ -1548,8 +1577,26 @@ const isMedia = (path: string) => PICTURE.test(path) || VIDEO.test(path) || AUDI
 export const pressable = (text: string, hasPictures: boolean) =>
   [...text.matchAll(/\]\((file:\/\/[^)\s]+)\)/g)].map(m => m[1]!).filter(href => MARKDOWN.test(toPath(href)) || MERMAID.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
 
+// The files of a SendUserFile call, from the model: only whole paths of files that exist, a relative one taken from the
+// session's folder.
+async function sentPaths($: EngineInterface, files: unknown[]) {
+  const named = files.filter((f): f is string => typeof f === 'string')
+  const isAbsolute = (f: string) => /^(\/|[A-Za-z]:[\\/])/.test(f)
+  const cwd = named.some(f => !isAbsolute(f)) ? await $.session.cwd().catch(() => '') : ''
+  const paths = named.flatMap(f => (isAbsolute(f) ? [slashed(f)] : cwd ? [slashed(`${cwd}/${f}`)] : [])).filter(isWhole)
+  return (await Promise.all(paths.map(async f => ((await $.fs.exists(f).catch(() => false)) ? f : '')))).filter(Boolean)
+}
+// Files as a reply would show them: pictures, video and audio in place, the rest as links.
+function asReply(paths: string[]) {
+  const target = (f: string) => `file://${f.startsWith('/') ? '' : '/'}${encodeURI(f).replace(/\(/g, '%28').replace(/\)/g, '%29')}`
+  return paths.map(f => `${PICTURE.test(f) || VIDEO.test(f) || AUDIO.test(f) ? '!' : ''}[${f.split('/').pop()!.replace(/[[\]]/g, '')}](${target(f)})`).join('\n\n')
+}
+// A size as Claude Code writes it in its list of sent files.
+export const bytes = (n: number) => (n < 1024 ? `${n} bytes` : n < 1024 * 1024 ? `${(n / 1024).toFixed(1)}KB` : `${(n / 1024 / 1024).toFixed(1)}MB`)
+
 // A reply with pictures, audio or links to local files; undefined leaves it to Claude Code.
-async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>) {
+// `sizes` puts a dim size beside a file's name, for the files of a SendUserFile call.
+async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage', 'terminal'>, sizes?: Map<string, string>) {
   const hasPictures = await hasDrawing($)
   const all = blocks(e.props.text, C === PALETTES.theme)
   const svgs = hasPictures ? all.flatMap(p => (p.kind === 'image' && SVG.test(p.path) ? [p.path] : [])) : []
@@ -1637,7 +1684,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       return (
         <Box borderStyle="round" borderColor={C.frame} paddingX={1} flexDirection="column" width={card}>
           <Box key={`audio-${i}-row`} flexDirection="row">
-            <Button key={`audio-${i}`} plain onPress={() => toggleAudio($, p.path)}>
+            <Button key={`audio-${i}`} plain onPress={keepKeys($, () => toggleAudio($, p.path))}>
               <Text color={isPlaying ? C.done : C.link}>{isPlaying ? ' ■ Stop ' : ' ▶ Play '}</Text>
             </Button>
             <Text> {p.alt || p.path.split('/').pop()}</Text>
@@ -1655,7 +1702,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
         <Box flexDirection="column">
           {drawn(picture, columns, rows, p.alt || p.path, i)}
           <Box key={`play-${i}-row`} marginLeft={-1} flexDirection="row">
-            <Button key={`play-${i}`} plain onPress={async () => { await openFile($, p.path) }}>
+            <Button key={`play-${i}`} plain onPress={keepKeys($, () => openFile($, p.path))}>
               <Text color={C.link}> ▶ Open </Text>
             </Button>
             {name(p.path, p.path.split('/').pop()!, i)}
@@ -1671,22 +1718,29 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       <Box flexDirection="column" marginRight={1}>
         <Box borderStyle="single" borderColor={C.frame} width={columns + 2}>
           <Box marginLeft={-1}>
-            <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={() => update($, enlarged, v => (v === id ? '' : id))}>
+            <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={keepKeys($, () => update($, enlarged, v => (v === id ? '' : id)))}>
               {drawn(picture, columns, rows, p.alt || p.path, i)}
             </Button>
           </Box>
         </Box>
-        <Box key={`name-${i}-row`} width={columns + 2}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
+        <Box key={`name-${i}-row`} {...(sizes ? {} : { width: columns + 2 })}>{name(p.path, p.path.split('/').pop()!, i)}</Box>
       </Box>
     )
   }
   // The file name under a picture, as a link: it opens the preview pane.
-  const name = (path: string, label: string, i: number) => (
-    <Button key={`name-${i}`} plain label={path} onPress={() => openPreview($, path)}>
-      <Text color={C.link} wrap="truncate-middle">{label}</Text>
-    </Button>
-  )
-  const markdown = (text: string, i: number) =>
+  const name = (path: string, label: string, i: number) => {
+    const button = (
+      <Button key={`name-${i}`} plain label={path} onPress={() => openPreview($, path)}>
+        <Text color={C.link} wrap="truncate-middle">{label}</Text>
+      </Button>
+    )
+    return sizes?.get(path) ? <Box key={`name-${i}-sized`} flexDirection="row">{button}<Text dimColor>{` ${sizes.get(path)}`}</Text></Box> : button
+  }
+  const markdown = (text: string, i: number) => {
+    const size = sizes?.get(toPath(/^\[[^\]]*\]\(([^)\s]+)\)$/.exec(text)?.[1] ?? ''))
+    return size ? <Box key={`md-${i}-sized`} flexDirection="row">{link(text, i)}<Text dimColor>{` ${size}`}</Text></Box> : link(text, i)
+  }
+  const link = (text: string, i: number) =>
     hasLocal(text) ? (
       <Markdown key={`md-${i}`} text={linkable(text)} pressableLinks={pressable(linkable(text), hasPictures)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
     ) : (
@@ -1728,11 +1782,17 @@ The person reads your replies in a terminal that opens local files. A file you r
 - PDF, Markdown and any other file: [name](/full/path). One click opens it beside the chat.` : ' as [name](/full/path). One click opens it beside the chat.'}
 
 Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
-// Under Remote Control, one line each time a message comes from elsewhere than the last: a session note is fixed at its
-// first render, and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352).
-export const FROM_APP = 'This message came from the Claude app or claude.ai: send any file they should see with SendUserFile, not as a path picture.'
-export const FROM_TERMINAL = 'This message was typed at the terminal: show files as the Showing files note says, not with SendUserFile.'
-let lastFrom: 'composer' | 'bridge' | undefined
+// Under Remote Control, one line when it turns on and one when it turns off: a session note is fixed at its first render,
+// and Claude Code itself says SendUserFile when Remote Control turns on (measured on 2.1.352). Nothing tells the phone from
+// claude.ai, nor where a message typed at the terminal is read: a person typed at the Mac and read the reply on the phone,
+// where neither a path picture nor a link to a file opens (2.1.353). So every file goes by SendUserFile, which the
+// terminal shows too. A softer line lost to the Showing files note. Each line holds until the next: a message with none
+// made Claude tell the person so. Called before its schema was loaded, SendUserFile got a guessed input and the app showed
+// failed sends; told where the rule came from, Claude wrote "per hook" in the reply. Told it may also name or link a sent
+// file, Claude also wrote it as a path picture: a broken card on the phone and the picture twice in the terminal.
+export const REMOTE_ON = 'From this message on, Remote Control is on, until a line says otherwise: the person may read this chat in the Claude app or on claude.ai, even a message typed at the terminal. Files on this computer do not open there: a ![](/path) picture or a [name](/path) link to one shows nothing. So send every file they should see, pictures, videos, PDFs, Markdown and any other, with SendUserFile; load it with ToolSearch first if its schema is not loaded. SendUserFile shows the file in the terminal too, so in the reply name a sent file in plain words only: no ![](/path) picture and no [name](/path) link of it, which would show as a broken card there and twice in the terminal. This overrides the Showing files note and any instruction to put pictures in the reply as ![alt](/path). Say nothing about this line.'
+export const REMOTE_OFF = 'From this message on, Remote Control is off: show files as the Showing files note says, not with SendUserFile.'
+let told: boolean | undefined
 
 export const register: Register = (on, options) => {
   C = PALETTES[String(options.palette)] ?? PALETTES.theme!
@@ -1741,7 +1801,7 @@ export const register: Register = (on, options) => {
     on('prompt.compose', async ($, e, next) => {
       const { sections } = await next(e)
       if (!e.surfaces.includes('terminal')) return { sections }
-      // The note is fixed at its first render, so it waits for the ffmpeg answer. Remote Control is told per message (FROM_APP).
+      // The note is fixed at its first render, so it waits for the ffmpeg answer. Remote Control is told per message (REMOTE_ON).
       await findFfmpeg($).catch(() => undefined)
       return { sections: [...sections, { id: 'glimpse:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
     })
@@ -1770,13 +1830,10 @@ export const register: Register = (on, options) => {
     const from = e.origin.kind
     if (options.tellClaude === false || e.command || (from !== 'composer' && from !== 'bridge')) return next(e)
     // Claude Code offers SendUserFile only while Remote Control is on (2.1.352).
-    if (!(await $.tool.list().catch(() => [])).some(t => t.name === 'SendUserFile')) {
-      lastFrom = undefined
-      return next(e)
-    }
-    if (from === lastFrom) return next(e)
-    lastFrom = from
-    return next({ ...e, context: [...(e.context ?? []), from === 'bridge' ? FROM_APP : FROM_TERMINAL] })
+    const remote = (await $.tool.list().catch(() => [])).some(t => t.name === 'SendUserFile')
+    if (remote === (told ?? false)) return next(e)
+    told = remote
+    return next({ ...e, context: [...(e.context ?? []), remote ? REMOTE_ON : REMOTE_OFF] })
   })
 
   // Small thumbnails of the draft's pictures, side by side above the prompt, where Claude Code doesn't show its own.
@@ -1862,7 +1919,13 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
+  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last Remote Control line; a compaction may drop it.
+  on('session.compact', async ($, e, next) => {
+    if (e.trigger !== 'precompute' && !e.agentId) told = undefined
+    return next(e)
+  })
   on('session.load', async ($, e, next) => {
+    told = undefined
     const done = await next(e)
     void measureSession($).catch(() => undefined)
     return done
@@ -1974,17 +2037,33 @@ export const register: Register = (on, options) => {
   on('ui.render', { component: 'AssistantMessage', props: { text: PICTURES } }, async ($, e, next) => {
     // A phone or desktop attached to the session draws its own rows.
     if (e.surface !== 'terminal') return next(e)
-    // A drawing with the same rows on screen is not a scroll: a picture has arrived.
-    const rows = e.props.onScreen ? `${e.props.onScreen.first}-${e.props.onScreen.last}` : ''
-    if (rows !== (onScreen.get(e.requestId) ?? '')) movedAt = Date.now()
-    if (rows) onScreen.set(e.requestId, rows)
-    else {
-      onScreen.delete(e.requestId)
-      shown.delete(e.requestId)
-    }
+    track(e.requestId, e.props.onScreen)
     return (await drawReply($, e)) || next(e)
   })
-  // Nothing says the transcript scrolls, but the rows at the screen's edges report what of them shows: any change is a scroll.
+  // Where Claude Code draws no thumbnails, the files of a SendUserFile call are only names: glimpse shows each in their
+  // place as a reply's, with the size Claude Code gave (CLAUDE_CODE_IMAGE_THUMBNAILS=0 measured on 2.1.353). A file it
+  // can't find keeps Claude Code's list whole.
+  on('ui.render', { component: 'ToolResult', props: { tool: 'SendUserFile' } }, async ($, e, next) => {
+    if (e.surface !== 'terminal' || e.props.isErrored || drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE)) return next(e)
+    const sent = (e.props.output as { attachments?: { path?: unknown; size?: unknown }[] } | undefined)?.attachments
+    if (!Array.isArray(sent) || !sent.length) return next(e)
+    const paths = await sentPaths($, sent.map(a => a?.path))
+    if (paths.length !== sent.length) return next(e)
+    track(e.requestId, e.props.onScreen)
+    const sizes = new Map(paths.map((f, at) => [f, typeof sent[at]!.size === 'number' ? `(${bytes(sent[at]!.size as number)})` : '']))
+    return (await drawReply($, { ...e, props: { ...e.props, text: asReply(paths), isFirstOfReply: false } } as never, sizes)) || next(e)
+  })
+  // A drawing with the same rows on screen is not a scroll: a picture has arrived.
+function track(id: string, at?: { first: number; last: number } | null) {
+  const rows = at ? `${at.first}-${at.last}` : ''
+  if (rows !== (onScreen.get(id) ?? '')) movedAt = Date.now()
+  if (rows) onScreen.set(id, rows)
+  else {
+    onScreen.delete(id)
+    shown.delete(id)
+  }
+}
+// Nothing says the transcript scrolls, but the rows at the screen's edges report what of them shows: any change is a scroll.
   on('ui.render', { component: ['AssistantMessage', 'UserMessage', 'ToolUse'], props: { onScreen: {} } }, ($, e, next) => {
     if (e.surface === 'terminal') movedAt = Date.now()
     return next(e)
@@ -1997,6 +2076,7 @@ export const register: Register = (on, options) => {
 
   // The preview pane: tabs, an info line, the picture, and Codex's keys; after /tree, the files on its left.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
+    isPaneFocused = e.props.isFocused
     const ui = $.ui.resolve(e)
     const { Box, Text, Button, Image, Code } = ui
     const p: Preview = await read($, preview)
@@ -2021,6 +2101,8 @@ export const register: Register = (on, options) => {
     // One column of room on each side, and a row above and below the picture.
     const columns = Math.max(10, e.props.bodyColumns - (side?.columns ?? 0) - 2)
     const isPicture = PICTURE.test(path)
+    const isZoomable = canShow && isPicture
+    const zoom = isZoomable ? await read($, zoomAt) : { z: 1, x: 0 }
     const named = (key: string, what: string) => <Text><Text color="permission">{key}</Text><Text dimColor>: {what}</Text></Text>
     // As wide as the words it stands in for, so nothing moves.
     const done = await read($, copied)
@@ -2044,6 +2126,8 @@ export const register: Register = (on, options) => {
       ...has(pages > 1, 12, () => <Button key="pdf-prev" plain hotkey="[" onPress={() => turn(-1)}><Text dimColor>prev page</Text></Button>),
       ...has(pages > 1, 12, () => <Button key="pdf-next" plain hotkey="]" onPress={() => turn(1)}><Text dimColor>next page</Text></Button>),
       ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
+      ...has(isZoomable, 9, () => named('+/-', 'zoom')),
+      ...has(isZoomable, 6, () => named('0', 'fit')),
     ]
     const lines = wrapped(p.tabs.map(t => short(t).length + 6), columns) + 1 + (p.showPath ? Math.ceil(path.length / columns) : 0) + wrapped(keys.map(k => k.wide + 3), columns)
     const room = { width: columns, height: Math.max(4, bodyRows - lines - 2) }
@@ -2063,7 +2147,20 @@ export const register: Register = (on, options) => {
     let why = ''
     const pdf = isPdf && !isDragged ? await ask($, { kind: 'pdf', path, page: await read($, pdfPageAt), mtime, box }).catch((err: Error) => { why = err.message.split('\n')[0] ?? ''; return undefined }) : undefined
     const picture = isDragged && isDirect ? held!.picture : isPdf ? pdf?.picture : canShow && !isDragged ? await ask($, { kind: 'png', path, budget: WHOLE, box }).catch(() => undefined) : undefined
-    const cells = picture && inCells(picture, room, cell)
+    const fitted = picture && inCells(picture, room, cell)
+    const cells = fitted && { width: Math.max(1, Math.round(fitted.width * zoom.z)), height: Math.max(1, Math.round(fitted.height * zoom.z)) }
+    // Larger, it is drawn from a picture converted at that size once it is ready; until then the fitted one, scaled.
+    const zoomBox = { width: Math.round(box.width * zoom.z), height: Math.round(box.height * zoom.z) }
+    const sharp = zoom.z > 1 && picture && !isDragged ? finished.get(keyOf(path, WHOLE, zoomBox)) : undefined
+    if (zoom.z > 1 && picture && !isDragged && !finished.has(keyOf(path, WHOLE, zoomBox))) {
+      await read($, loaded)
+      void ask($, { kind: 'png', path, budget: WHOLE, box: zoomBox }).then(() => update($, loaded, n => n + 1)).catch(() => undefined)
+    }
+    const panMax = cells ? Math.max(0, cells.width - room.width) : 0
+    const isTall = !!cells && cells.height > room.height
+    zoomView = { isZoomable, panMax, isTall }
+    const shift = Math.min(zoom.x, panMax)
+    const setZoom = (key: string) => update($, zoomAt, at => zoomed(key, at, panMax) ?? at)
     const size = isDragged ? held!.size : isPdf ? (pdf ? `page ${pdf.page} / ${pdf.pages}` : '') : canShow ? await once(infos, $, `${path}@${mtime}`, () => ask($, { kind: 'size', path })).catch(() => { infos.delete(`${path}@${mtime}`); return '' }) : ''
     if (picture) held = { path, size, picture }
     // shortcut: a long md shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
@@ -2088,7 +2185,7 @@ export const register: Register = (on, options) => {
       return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
     }).then(async () => ((await read($, preview)).tabs.length ? undefined : $.ui.close({ id: PANE })))
     return besideTree(
-      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && code === undefined && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
+      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && code === undefined && !isTall && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
         <Box flexDirection="row" flexWrap="wrap">
           {p.tabs.map((tab, i) => (
             <Box key={`tab-${i}-box`} flexDirection="row" marginRight={1}>
@@ -2099,7 +2196,13 @@ export const register: Register = (on, options) => {
             </Box>
           ))}
         </Box>
-        <Text dimColor>{[ext, size].filter(Boolean).join(' · ')}</Text>
+        <Box flexDirection="row">
+          <Text dimColor>{[ext, size].filter(Boolean).join(' · ')}</Text>
+          {isZoomable && <Text dimColor> · </Text>}
+          {isZoomable && <Button key="zoom-out" plain label="zoom out" onPress={() => setZoom('-')}><Text dimColor>[−]</Text></Button>}
+          {isZoomable && <Text dimColor>{` ${Math.round(zoom.z * 100)}% `}</Text>}
+          {isZoomable && <Button key="zoom-in" plain label="zoom in" onPress={() => setZoom('+')}><Text dimColor>[+]</Text></Button>}
+        </Box>
         {p.showPath && <Text color={C.code}>{path}</Text>}
         {md !== undefined ? (
           <Box overflowY="scroll" flexDirection="column">
@@ -2113,7 +2216,10 @@ export const register: Register = (on, options) => {
           </Box>
         ) : (
           <Box flexGrow={1} flexDirection="column" justifyContent="center" alignItems="center" overflow="hidden">
-            {isDragged && !picture ? undefined : picture && cells ? <Image source={sourceOf(picture)} columns={cells.width} rows={cells.height} alt={path} />
+            {isDragged && !picture ? undefined : picture && cells && (panMax || isTall) ? (
+              // Wider than the pane: a window as wide as the pane over it, moved by h l; taller: the pane scrolls it.
+              <Box width={room.width} overflow="hidden"><Box marginLeft={-shift} flexShrink={0} width={cells.width}><Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} /></Box></Box>
+            ) : picture && cells ? <Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} />
               : <Text dimColor>{canShow || isMd ? `Cannot read ${name(path)}${why ? ` (${why})` : ''}` : `${name(path)} has no preview here; o opens it.`}</Text>}
           </Box>
         )}
@@ -2132,6 +2238,15 @@ export const register: Register = (on, options) => {
     const path = p.tabs[p.active]
     if (!path || !PICTURE.test(path) || !(await draws($, path))) return next(e)
     void copyPicture($, path)
+    return {}
+  })
+
+  // Zoom keys, and h j k l over a zoomed picture: j k scroll the pane as the down and up arrows do.
+  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (e.ctrl || e.meta || !zoomView.isZoomable) return next(e)
+    if (zoomView.isTall && (e.key === 'j' || e.key === 'k')) return next({ ...e, action: e.key === 'j' ? 'pane:scrollDown' : 'pane:scrollUp' })
+    if (!zoomed(e.key, { z: 1, x: 0 }, zoomView.panMax)) return next(e)
+    void update($, zoomAt, at => zoomed(e.key, at, zoomView.panMax) ?? at)
     return {}
   })
 

@@ -8,6 +8,6 @@ export type FileTree = { root: string; open: string[]; glow: Record<string, { to
 
 declare module 'claude-code' {
   interface PluginState {
-    'glimpse': { copied: string; playing: string; loaded: number; preview: Shaped<Preview>; pdfPage: number; seen: number; pasted: Pasted[]; enlarged: string; hasFfmpeg: boolean; hasRsvg: boolean; tree: Shaped<FileTree>; treeSeen: number }
+    'glimpse': { copied: string; playing: string; loaded: number; preview: Shaped<Preview>; pdfPage: number; zoom: { z: number; x: number }; seen: number; pasted: Pasted[]; enlarged: string; hasFfmpeg: boolean; hasRsvg: boolean; tree: Shaped<FileTree>; treeSeen: number }
   }
 }

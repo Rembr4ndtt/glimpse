@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, FROM_APP, FROM_TERMINAL, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped } from './register'
+import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -477,22 +477,146 @@ test('the session note stays the terminal one under Remote Control, since a sess
   expect(told.sections).toEqual([{ id: 'glimpse:showing-files', text: showing(true), scope: 'session' }])
 })
 
-test('under Remote Control each change of where a message came from gets one line on how to show files', async ($, on) => {
+test('Remote Control gets one line when it turns on and one when it turns off, wherever a message is typed', async ($, on) => {
   let tools = ['Read', 'SendUserFile']
   on('tool.list', () => ({ value: tools.map(name => ({ name, description: '' })) as never }))
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   const send = async (kind: 'composer' | 'bridge') => (await $.prompt.submit({ text: 'hi', wait: false, origin: { kind } })).context ?? []
-  // Measured on 2.1.352: one line per switch made claude.ai messages get SendUserFile and terminal ones a path picture.
-  expect(await send('bridge')).toEqual([FROM_APP])
+  // A message typed at the Mac was read on the phone: the terminal is no sign of where the reply is read.
+  expect(await send('composer')).toEqual([REMOTE_ON])
   expect(await send('bridge')).toEqual([])
-  expect(await send('composer')).toEqual([FROM_TERMINAL])
   expect(await send('composer')).toEqual([])
-  expect(await send('bridge')).toEqual([FROM_APP])
   tools = ['Read']
+  expect(await send('composer')).toEqual([REMOTE_OFF])
   expect(await send('composer')).toEqual([])
   tools = ['Read', 'SendUserFile']
-  // Remote Control on again: Claude Code's own reminder says SendUserFile, so the first terminal message hears otherwise.
-  expect(await send('composer')).toEqual([FROM_TERMINAL])
+  expect(await send('bridge')).toEqual([REMOTE_ON])
+  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last line; a compaction may drop it.
+  await $.session.load({ id: 'other' }).catch(() => undefined)
+  expect(await send('composer')).toEqual([REMOTE_ON])
+  await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
+  expect(await send('bridge')).toEqual([REMOTE_ON])
+  // Compacting ahead of time keeps the conversation as it is until it is used.
+  await $.session.compact({ trigger: 'precompute' } as never).catch(() => undefined)
+  expect(await send('bridge')).toEqual([])
+  // Without Remote Control a session hears nothing.
+  tools = ['Read']
+  await $.session.load({ id: 'third' }).catch(() => undefined)
+  expect(await send('composer')).toEqual([])
+})
+
+test('files Claude sends with SendUserFile take the place of Claude Code\'s list: a picture, then each name with its size', async ($, on) => {
+  const opened: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('session.cwd', () => ({ value: '/w' }) as never)
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('ui.open', (_, e) => { opened.push((e as { id: string }).id); return { value: undefined } as never })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.exists', (_, e) => ({ value: !(e as { path: string }).path.includes('gone') }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  // Claude Code's own list of what it sent.
+  on('ui.render', { component: 'ToolResult' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>own row</Text> })
+  const mount = (files: [unknown, number][], extra = {}) => $.ui.mount({
+    plugin: 'glimpse', component: 'ToolResult', requestId: 't1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
+    props: { tool_use_id: 't1', tool: 'SendUserFile', output: { attachments: files.map(([path, size]) => ({ path, size, isImage: false })) }, isErrored: false, ...extra },
+  } as never)
+  const ui = await mount([['/w/shot.png', 870], ['notes.md', 12_500]])
+  expect(await ui.find({ type: 'Text', text: 'own row' })).toBeUndefined()
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
+  expect((await ui.find({ type: 'Markdown' }))?.props.pressableLinks).toEqual(['file:///w/notes.md'])
+  expect((await ui.findAll({ type: 'Text', text: /bytes|KB/ })).map(t => t.text.trim())).toEqual(['(870 bytes)', '(12.2KB)'])
+  await ui.press({ key: 'name-0' })
+  expect(opened).toEqual(['preview'])
+  await ui.unmount()
+  // One file it can't find, or a name that is no path, and Claude Code's list stays, whole.
+  for (const files of [[['/w/shot.png', 1], ['/w/gone.png', 1]], [['/w/shot.png', 1], [7, 1]]] as [unknown, number][][]) {
+    const kept = await mount(files)
+    expect((await kept.find({ type: 'Text', text: 'own row' }))?.text).toBe('own row')
+    expect(await kept.find({ type: 'Image' })).toBeUndefined()
+    await kept.unmount()
+  }
+  // A call that failed keeps Claude Code's row alone.
+  const failed = await mount([['/w/shot.png', 1]], { isErrored: true })
+  expect(await failed.find({ type: 'Image' })).toBeUndefined()
+  await failed.unmount()
+})
+
+test('the preview\'s zoom keys step through 50% to 400% of the fitted size, 0 fits again, and h l move a wide picture', () => {
+  const fit = { z: 1, x: 0 }
+  expect(zoomed('+', fit, 0)).toEqual({ z: 1.5, x: 0 })
+  expect(zoomed('=', fit, 0)).toEqual({ z: 1.5, x: 0 })
+  expect(zoomed('-', fit, 0)).toEqual({ z: 0.75, x: 0 })
+  expect(zoomed('+', { z: 4, x: 0 }, 0)).toEqual({ z: 4, x: 0 })
+  expect(zoomed('-', { z: 0.5, x: 0 }, 0)).toEqual({ z: 0.5, x: 0 })
+  expect(zoomed('0', { z: 3, x: 12 }, 40)).toEqual({ z: 1, x: 0 })
+  expect(zoomed('l', { z: 2, x: 0 }, 6)).toEqual({ z: 2, x: 4 })
+  expect(zoomed('right', { z: 2, x: 4 }, 6)).toEqual({ z: 2, x: 6 })
+  expect(zoomed('h', { z: 2, x: 2 }, 6)).toEqual({ z: 2, x: 0 })
+  // A picture as narrow as the pane has nothing to move: the arrows stay the pane's.
+  expect(zoomed('left', fit, 0)).toBeUndefined()
+  expect(zoomed('x', fit, 0)).toBeUndefined()
+})
+
+test('a zoomed picture in the preview is drawn larger, says how much, and its [−] [+] change it', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>([
+    ['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/shot.png'], active: 0, showPath: false } }, version: 1 }],
+    ['zoom', { value: { z: 2, x: 0 }, version: 1 }],
+  ])
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.exists', () => ({ value: true }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  let pane = await mount()
+  // Fitted, 1600 × 900 takes the pane's 58 columns; at 200% twice that, moved within a box as wide as the pane.
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 116 })
+  expect((await pane.find({ type: 'Text', text: /200%/ }))?.text).toContain('200%')
+  expect((await pane.find({ type: 'Text', text: /\+\/-/ }))).toBeDefined()
+  await pane.press({ key: 'zoom-in' })
+  expect(store.get('zoom')?.value).toEqual({ z: 3, x: 0 })
+  await pane.press({ key: 'zoom-out' })
+  await pane.press({ key: 'zoom-out' })
+  expect(store.get('zoom')?.value).toEqual({ z: 1.5, x: 0 })
+  await pane.unmount()
+  store.set('zoom', { value: { z: 1, x: 0 }, version: 9 })
+  pane = await mount()
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
+  await pane.unmount()
+})
+
+test('with Claude Code\'s thumbnails turned off, its settings file is not read for their flag', async ($, on) => {
+  const greps: string[][] = []
+  let setting = ''
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'grep') greps.push([...e.argv])
+    const stdout = e.argv[0] === 'printenv' ? (e.argv[1] === 'CLAUDE_CODE_IMAGE_THUMBNAILS' ? setting : '/T/') : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  expect(greps.length).toBe(1)
+  setting = '0'
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  expect(greps.length).toBe(1)
 })
 
 test('a picture is written only into a temp folder that was made again if it went missing', async ($, on) => {
@@ -675,6 +799,45 @@ test('reply pictures are large enough to read; a click enlarges one to the reply
   await ui.press({ key: 'name-1' })
   expect(opened).toEqual(['preview'])
   await ui.unmount()
+})
+
+test('a click on a copy icon in a reply leaves the keys with the preview that held them', async ($, on) => {
+  const focused: unknown[] = []
+  let pane = { id: 'preview', title: 'Preview', isShown: true, isFocused: false, isPlaced: true }
+  const store = new Map<string, { value: unknown; version: number }>([['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/notes.md'], active: 0, showPath: false } }, version: 1 }]])
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('fs.read', () => ({ value: '# Notes' }))
+  on('ui.copy', () => ({ value: { isCopied: true } }))
+  on('clock.sleep', () => ({ value: undefined }))
+  on('ui.panes', () => ({ value: [pane] }) as never)
+  on('ui.open', (_, e) => { focused.push((e as { focus?: true }).focus); return { value: undefined } as never })
+  on('ui.render', { component: 'CodeBlock' }, ($, e) => { const { Text } = $.ui.resolve(e); return <Text>code</Text> })
+  const drawPane = async (isFocused: boolean) => (await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })).unmount()
+  const block = await $.ui.mount({
+    plugin: 'glimpse', component: 'CodeBlock', requestId: 'k1', surface: 'terminal',
+    props: { language: 'bash', source: 'ls', isClosed: true },
+  })
+  // The click takes the keys to the prompt before the press runs; the pane was last drawn holding them.
+  await drawPane(true)
+  await block.press({ key: 'copy' })
+  expect(focused).toEqual([true])
+  // A pane the person had left, or one closed since, is not brought back.
+  await drawPane(false)
+  await block.press({ key: 'copy' })
+  await drawPane(true)
+  pane = { ...pane, isPlaced: false }
+  await block.press({ key: 'copy' })
+  expect(focused).toEqual([true])
+  await block.unmount()
 })
 
 // Last: it makes this module send file names, as outside tmux in Ghostty.
