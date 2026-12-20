@@ -298,6 +298,9 @@ test('Windows paths become file links and come back as paths', async () => {
   expect(linkable('[a](C:\\Users\\a\\b.md) [w](https://x.dev)')).toBe('[a](file:///C:/Users/a/b.md) [w](https://x.dev)')
   expect(toPath('file:///C:/Users/a/b%20c.md')).toBe('C:/Users/a/b c.md')
   expect(toPath('file:///home/a/b.md')).toBe('/home/a/b.md')
+  // An escaped slash is part of a name, never a folder break.
+  expect(toPath('/tmp/a%2Fb%20c.png')).toBe('/tmp/a%2Fb c.png')
+  expect(toPath('/tmp/x%2f..%2F..%2Fetc.png')).toBe('/tmp/x%2f..%2F..%2Fetc.png')
 })
 
 test('only replies with a local picture or link are asked about; the rest scrolls as without the mod', () => {
