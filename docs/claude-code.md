@@ -16,7 +16,8 @@ Found by measuring. An update can change these without a word, and the tests don
 
 | What you see | What we rely on | Where |
 |---|---|---|
-| No thumbnails, or a wrong one | A pasted picture becomes `[Image #n]` in the prompt, and nothing says which file it was, so the clipboard is read | `syncPasted`, `nextPicture` |
+| No thumbnails, or a wrong one | A pasted picture becomes `[Image #n]` in the prompt, and Claude Code keeps it as `<tmp>/claude-<uid>/<project>/<session>/images/<n>.png` (its tmp `CLAUDE_CODE_TMPDIR`, else `/tmp`); only where that file is missing is the clipboard read, on macOS | `keptPaste`, `nextPicture` |
+| Claude Code's thumbnails show as well as Glimpse's pictures | Claude Code reads `CLAUDE_CODE_IMAGE_THUMBNAILS` each time it draws, so setting it to `0` when the session starts turns its thumbnails off at once (2.1.353). If it is ever read only at launch, they show again until a restart | `turnOffThumbnails` |
 | Scrolling jumps in a long session | A hook that redraws every reply makes scrolling jump, so ours pass any other row straight through and only redraw replies with a picture or a local link. Pictures are swapped in once the rows stop moving | `PICTURES`, `LINKS`, `swapIn`, `STILL` |
 | Pictures, sizes or lengths missing now and then | A program started while something is drawn is stopped when that drawing is done, so the work goes through a queue that `session.start` opens | `ask`, `serve`, `findFfmpeg` |
 | The preview is blank for a big Markdown file | One drawing holds 100,000 characters and 20,000 elements; over that it is refused whole | `MD_CHARS`, `MANY`, `page` |

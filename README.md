@@ -50,19 +50,9 @@ sudo apt install librsvg2-bin    # SVG pictures (rsvg-convert), optional
 
 Without ffmpeg, pictures and those files stay links. Without rsvg-convert, ffmpeg draws an SVG that states its width and height; any other SVG stays a link.
 
-### Let Glimpse draw every picture
+### Glimpse draws every picture
 
-Claude Code 2.1.346 and later draws its own small thumbnails, in fullscreen Ghostty and kitty, when that feature is on for your account. Glimpse then steps aside so nothing shows twice, and you get Claude Code's thumbnails, where a small screenshot can stay too small to read even when enlarged. To turn Claude Code's off and have Glimpse draw every picture, pasted and in replies, add this to `~/.claude/settings.json` and restart Claude Code:
-
-```json
-{
-  "env": {
-    "CLAUDE_CODE_IMAGE_THUMBNAILS": "0"
-  }
-}
-```
-
-If the file already has an `"env"` block, add the line inside it. Claude Code's "Image in clipboard" hint stays either way: it has no switch (measured on 2.1.353).
+Claude Code 2.1.346 and later can draw its own small thumbnails, in fullscreen Ghostty and kitty, where a small screenshot stays too small to read. Glimpse turns those off for its sessions and draws every picture itself, pasted and in replies. To keep Claude Code's, switch off **Draw every picture** in `/config` (or set `CLAUDE_CODE_IMAGE_THUMBNAILS` to `1`); Glimpse then steps aside where Claude Code draws them, so nothing shows twice. Claude Code's "Image in clipboard" hint stays either way: it has no switch (measured on 2.1.353).
 
 ## What you get
 
@@ -74,7 +64,7 @@ If the file already has an `"env"` block, add the line inside it. Claude Code's 
 
 A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work. An SVG is drawn at the size it states (its width and height, else its viewBox), as a picture that size would be; macOS draws it with its own `sips`, Linux with `rsvg-convert` or ffmpeg. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. Pictures that fit stand side by side. Click one to open it beside the chat, where `+` and `-` zoom it. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
 
-Where Claude Code draws its own thumbnails ([see above](#let-glimpse-draw-every-picture)), a picture Claude read earlier in the same answer already shows under the Read row, so the reply holds a link to it instead of a second copy.
+Where Claude Code draws its own thumbnails ([see above](#glimpse-draws-every-picture)), a picture Claude read earlier in the same answer already shows under the Read row, so the reply holds a link to it instead of a second copy.
 
 ![Claude answers with a chart drawn in the reply; its file name opens it beside the chat](docs/inline.gif)
 
@@ -94,7 +84,7 @@ A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, stat
 
 Paste or drop several pictures and check them before you send. Click one to open it beside the chat; `Shift+C` copies it.
 
-Where Claude Code draws its own thumbnails (fullscreen Ghostty and kitty, tmux inside them included), Glimpse leaves them to it, unless you [let Glimpse draw every picture](#let-glimpse-draw-every-picture).
+If you [kept Claude Code's thumbnails](#glimpse-draws-every-picture), Glimpse leaves pasted pictures to them where Claude Code draws them (fullscreen Ghostty and kitty, tmux inside them included).
 
 ![Three pasted pictures show as thumbnails; one opens beside the chat and is copied](docs/thumbnails.gif)
 
@@ -215,6 +205,7 @@ Run `/config` and set Glimpse's **Palette**:
 - **Your editor:** `e` runs `$VISUAL`, else `$EDITOR`, else `nano`, on the file the preview shows, and nothing else. It never runs until you press it.
 - **Claude Code's settings file:** once per session, unless `CLAUDE_CODE_IMAGE_THUMBNAILS` is `0`, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so Glimpse doesn't draw the same picture twice. Nothing else from that file reaches Glimpse.
 - **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where Glimpse shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead; to tell a drop from a paste, `osascript` asks how many seconds ago the mouse last dragged and a key was last pressed. This is macOS only.
+- **One variable it sets:** when a session starts, `CLAUDE_CODE_IMAGE_THUMBNAILS=0` in Claude Code's own process, so Glimpse draws every picture; the commands Claude Code starts inherit it. Not set where it is `1` or **Draw every picture** is off.
 - **Environment:** `printenv` reads `HOME`, `TERM`, `TERM_PROGRAM`, `TMUX`, `SSH_CONNECTION`, `CLAUDE_CONFIG_DIR`, `VISUAL` and `EDITOR`, to know the terminal, the temp folder and your editor.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
 - **Programs on macOS:** `sips` and, if installed, `ffmpeg`, `ffprobe`, `pdftoppm` and `pdfinfo` read and resize; `osascript` uses the clipboard; `afplay` and `pkill` play and stop audio; `open` opens a file. `sh`, `printenv`, `getconf`, `ls`, `ps`, `mkdir`, `cp`, `rm` and `find` handle the temp folder. Inside tmux, `tmux` says which terminal is attached.
