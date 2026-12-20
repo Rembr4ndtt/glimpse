@@ -368,11 +368,15 @@ const CELL: Shape = { width: 16, height: 34 }
 // A picture in a reply: at most 80 columns by 40 rows, so a screenshot's text reads. A click opens it in the preview,
 // where it zooms.
 const PLACE: Shape = { width: 80, height: 40 }
+// A smaller picture is drawn at least this wide, within that place.
+const SMALLEST = 40
 // Converted once, as large as that place: the terminal scales it down well enough to a narrower one.
 const INLINE: Shape = { width: PLACE.width * CELL.width, height: PLACE.height * CELL.height }
-// The columns and rows a picture takes in a place of at most `max` cells: its shape kept, and never larger than it is.
-export function inCells(picture: Shape, max: Shape, cell = CELL): Shape {
-  const scale = Math.min(1, (max.width * cell.width) / picture.width, (max.height * cell.height) / picture.height)
+// The columns and rows a picture takes in a place of at most `max` cells: its shape kept, and never larger than it is,
+// but for a small one, raised to `least` columns where the place allows, so a tiny screenshot's text reads.
+export function inCells(picture: Shape, max: Shape, cell = CELL, least = 0): Shape {
+  const fits = Math.min((max.width * cell.width) / picture.width, (max.height * cell.height) / picture.height)
+  const scale = Math.min(fits, Math.max(1, (least * cell.width) / picture.width))
   return { width: Math.max(1, Math.round((picture.width * scale) / cell.width)), height: Math.max(1, Math.round((picture.height * scale) / cell.height)) }
 }
 // When each file was last changed, as last looked: a picture saved again under its name is read again.
@@ -1612,7 +1616,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
         </Box>
       )
     }
-    const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) })
+    const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) }, CELL, SMALLEST)
     // A button starts one column in; the picture lines up with its frame.
     return (
       <Box flexDirection="column" marginRight={1}>
@@ -1996,7 +2000,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
     let why = ''
     const pdf = isPdf && !isDragged ? await ask($, { kind: 'pdf', path, page: await read($, pdfPageAt), mtime, box }).catch((err: Error) => { why = err.message.split('\n')[0] ?? ''; return undefined }) : undefined
     const picture = isDragged && isDirect ? held!.picture : isPdf ? pdf?.picture : canShow && !isDragged ? await ask($, { kind: 'png', path, budget: WHOLE, box }).catch(() => undefined) : undefined
-    const fitted = picture && inCells(picture, room, cell)
+    // Fitted, it fills the pane, a small picture raised too.
+    const fitted = picture && inCells(picture, room, cell, room.width)
     const cells = fitted && { width: Math.max(1, Math.round(fitted.width * zoom.z)), height: Math.max(1, Math.round(fitted.height * zoom.z)) }
     // Larger, it is drawn from a picture converted at that size once it is ready; until then the fitted one, scaled.
     const zoomBox = { width: Math.round(box.width * zoom.z), height: Math.round(box.height * zoom.z) }
