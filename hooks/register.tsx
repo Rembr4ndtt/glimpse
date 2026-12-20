@@ -27,7 +27,7 @@ const preview = atom({ plugin: 'glimpse', key: 'preview' } as const, { tabs: [],
 // The PDF page shown, and the active file's modification time: a save redraws the pane.
 const pdfPageAt = atom({ plugin: 'glimpse', key: 'pdfPage' } as const, 1)
 // The preview picture's zoom, as a share of fitting the pane, and how far a wider one is moved left, in columns.
-const zoomAt = atom({ plugin: 'glimpse', key: 'zoom' } as const, { z: 1, x: 0 } as Zoom)
+const zoomAt = atom({ plugin: 'glimpse', key: 'zoom' } as const, { z: 1, x: 0 })
 const seen = atom({ plugin: 'glimpse', key: 'seen' } as const, 0)
 // Counts replies whose pictures are ready: one that drew their empty places reads it, so it is drawn again with them.
 const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
