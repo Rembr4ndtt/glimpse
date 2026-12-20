@@ -152,9 +152,13 @@ function gantt(head: string, rows: Row[], room: number) {
         to = starts.includes(undefined) ? undefined : Math.min(...starts as number[])
       } else to = date(task.end)
       if (to === undefined) continue
-      // Each excluded day inside a task, by its duration, pushes its end out a day; a written end date stays.
+      // Each excluded day inside a task, by its duration, pushes its end out a day; a written end date stays. Past ten
+      // years it stops: every day excluded would never end, and a huge duration would hold up the drawing.
       if (excludes.length && !/^\d{4}-\d{2}-\d{2}$/.test(task.end)) {
-        for (let day = from + DAY; day <= to; day += DAY) if (isExcluded(day)) to += DAY
+        for (let day = from + DAY; day <= to; day += DAY) {
+          if (to - from > 3660 * DAY) unread()
+          if (isExcluded(day)) to += DAY
+        }
       }
       if (to < from) unread()
       task.from = from
