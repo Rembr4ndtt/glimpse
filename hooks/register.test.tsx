@@ -538,6 +538,50 @@ test('Remote Control gets one line when it turns on and one when it turns off, w
   expect(await send('composer')).toEqual([])
 })
 
+test('after a rewind or a compaction the conversation\'s own last Remote Control line counts; a failed tool list changes nothing', async ($, on) => {
+  let tools = ['Read', 'SendUserFile']
+  let isListed = true
+  let said: { role: string; text: string; toolUses: never[] }[] = []
+  let kept: { role: string; text: string; toolUses: never[] }[] = []
+  on('tool.list', () => {
+    if (!isListed) throw new Error('aborted')
+    return { value: tools.map(name => ({ name, description: '' })) as never }
+  })
+  on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
+  on('session.messages', () => ({ value: said }) as never)
+  on('session.load', () => ({ id: 'other' }) as never)
+  on('session.compact', () => ({ messages: kept }) as never)
+  const send = async () => (await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'composer' } })).context ?? []
+  const user = (text: string) => ({ role: 'user', text, toolUses: [] as never[] })
+  expect(await send()).toEqual([REMOTE_ON])
+  // A tool list that fails says nothing about Remote Control.
+  isListed = false
+  expect(await send()).toEqual([])
+  isListed = true
+  expect(await send()).toEqual([])
+  // Turned off, then rewound to a point that still holds the on line: Claude must hear it is off.
+  tools = ['Read']
+  said = [user('hi'), user(`hi\n\n${REMOTE_ON}`), { role: 'assistant', text: 'ok', toolUses: [] }]
+  await $.session.load({ id: 'other' }).catch(() => undefined)
+  expect(await send()).toEqual([REMOTE_OFF])
+  // A compaction that kept the off line keeps it; one that dropped every line, with Remote Control on, says it again.
+  kept = [user(REMOTE_OFF)]
+  await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
+  expect(await send()).toEqual([])
+  tools = ['Read', 'SendUserFile']
+  kept = [user(`${REMOTE_ON}\n\n${REMOTE_OFF}`)]
+  await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
+  expect(await send()).toEqual([REMOTE_ON])
+  kept = [user('summary')]
+  await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
+  expect(await send()).toEqual([REMOTE_ON])
+  // With Remote Control off and no line in the conversation, nothing is said.
+  tools = ['Read']
+  said = []
+  await $.session.load({ id: 'third' }).catch(() => undefined)
+  expect(await send()).toEqual([])
+})
+
 test('files Claude sends with SendUserFile take the place of Claude Code\'s list: a picture, then each name with its size', async ($, on) => {
   const opened: string[] = []
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
