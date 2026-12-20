@@ -1011,7 +1011,7 @@ test('/preview runs at once, even while Claude works, and opens the file without
   on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
   expect(specs).toMatchObject([{ name: 'preview', immediate: true }])
-  const done = await $.command.run({ name: 'preview', args: '/a/notes.md' } as never)
+  const done = await $.command.run({ command: 'preview', args: '/a/notes.md' } as never)
   expect(opened).toEqual(['preview'])
   expect(done.text).toBeUndefined()
 })
