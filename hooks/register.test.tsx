@@ -878,19 +878,44 @@ test('files Claude sends with SendUserFile take the place of Claude Code\'s list
 })
 
 test('the preview\'s zoom keys step through 50% to 400% of the fitted size, 0 fits again, and h l move a wide picture', () => {
+  // A picture as wide as the pane, a little shorter than it.
+  const v = { fit: { width: 58, height: 33 }, room: { width: 58, height: 40 } }
   const fit = { z: 1, x: 0 }
-  expect(zoomed('+', fit, 0)).toEqual({ z: 1.5, x: 0 })
-  expect(zoomed('=', fit, 0)).toEqual({ z: 1.5, x: 0 })
-  expect(zoomed('-', fit, 0)).toEqual({ z: 0.75, x: 0 })
-  expect(zoomed('+', { z: 4, x: 0 }, 0)).toEqual({ z: 4, x: 0 })
-  expect(zoomed('-', { z: 0.5, x: 0 }, 0)).toEqual({ z: 0.5, x: 0 })
-  expect(zoomed('0', { z: 3, x: 12 }, 40)).toEqual({ z: 1, x: 0 })
-  expect(zoomed('l', { z: 2, x: 0 }, 6)).toEqual({ z: 2, x: 4 })
-  expect(zoomed('right', { z: 2, x: 4 }, 6)).toEqual({ z: 2, x: 6 })
-  expect(zoomed('h', { z: 2, x: 2 }, 6)).toEqual({ z: 2, x: 0 })
+  expect(zoomed('+', fit, v)?.z).toBe(1.5)
+  expect(zoomed('=', fit, v)?.z).toBe(1.5)
+  expect(zoomed('-', fit, v)).toEqual({ z: 0.75, x: 0, y: 0 })
+  expect(zoomed('+', { z: 4, x: 0 }, v)?.z).toBe(4)
+  expect(zoomed('-', { z: 0.5, x: 0 }, v)).toEqual({ z: 0.5, x: 0, y: 0 })
+  expect(zoomed('0', { z: 3, x: 12, y: 5 }, v)).toEqual({ z: 1, x: 0, y: 0 })
+  // At 200% it is 116 columns: 58 to move.
+  expect(zoomed('l', { z: 2, x: 0 }, v)).toEqual({ z: 2, x: 4, y: 0 })
+  expect(zoomed('right', { z: 2, x: 56 }, v)).toEqual({ z: 2, x: 58, y: 0 })
+  expect(zoomed('h', { z: 2, x: 2 }, v)).toEqual({ z: 2, x: 0, y: 0 })
   // A picture as narrow as the pane has nothing to move: the arrows stay the pane's.
-  expect(zoomed('left', fit, 0)).toBeUndefined()
-  expect(zoomed('x', fit, 0)).toBeUndefined()
+  expect(zoomed('left', fit, v)).toBeUndefined()
+  expect(zoomed('x', fit, v)).toBeUndefined()
+})
+
+test('zooming keeps what is in the middle of the view in the middle, the first zoom the picture\'s middle', () => {
+  const v = { fit: { width: 58, height: 33 }, room: { width: 58, height: 40 } }
+  // 150% is 87 × 50: its middle, column 43.5 and row 25, in the middle of the 58 × 40 window.
+  const once = zoomed('+', { z: 1, x: 0 }, v)!
+  expect(once).toEqual({ z: 1.5, x: 15, y: 5 })
+  // 200% is 116 × 66: the middle stays in the middle.
+  expect(zoomed('+', once, v)).toEqual({ z: 2, x: 30, y: 13 })
+  // Moved to the bottom right corner and zoomed out, it stays at that corner.
+  expect(zoomed('-', { z: 2, x: 58, y: 26 }, v)).toEqual({ z: 1.5, x: 29, y: 10 })
+  // A place moved to and zoomed in on stays in view: the middle of the right half, 300% at most here.
+  const right = zoomed('+', { z: 1.5, x: 29, y: 5 }, v)!
+  expect(right.z).toBe(2)
+  expect(Math.abs(right.x + 29 - ((29 + 29) / 87) * 116)).toBeLessThanOrEqual(1)
+})
+
+test('a picture is zoomed no larger than one picture can be drawn, 255 cells each way', () => {
+  // 88 columns fitted: 200% is 176, 300% would be 264.
+  const v = { fit: { width: 88, height: 50 }, room: { width: 88, height: 50 } }
+  expect(zoomed('+', { z: 2, x: 0 }, v)?.z).toBe(2)
+  expect(zoomed('-', { z: 4, x: 0 }, v)?.z).toBe(1.5)
 })
 
 test('the preview takes every key it names, even where it does nothing there; its buttons\' keys go to them', () => {
@@ -939,14 +964,26 @@ test('a zoomed picture in the preview is drawn larger, says how much, and its [�
   pane = await mount()
   expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
   await pane.unmount()
+  // In a wider pane 400% would take more than the 255 columns a picture may: it is drawn at 200%, and says so.
+  store.set('zoom', { value: { z: 4, x: 0 }, version: 10 })
+  pane = await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
+  })
+  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 176 })
+  expect((await pane.find({ type: 'Text', text: /%/ }))?.text).toContain('200%')
+  await pane.unmount()
 })
 
 test('a zoomed picture narrower than the pane is centred, and a taller one moves inside its window, under the header', async ($, on) => {
   // j k and the up and down arrows move a picture taller than the pane, by at most `maxY` rows.
-  expect(zoomed('j', { z: 2, x: 0 }, 0, 10)).toEqual({ z: 2, x: 0, y: 2 })
-  expect(zoomed('down', { z: 2, x: 0, y: 9 }, 0, 10)).toEqual({ z: 2, x: 0, y: 10 })
-  expect(zoomed('k', { z: 2, x: 0, y: 1 }, 0, 10)).toEqual({ z: 2, x: 0, y: 0 })
-  expect(zoomed('up', { z: 2, x: 0 }, 0, 0)).toBeUndefined()
+  // A tall picture, 20 × 30 at 200%, in a window 40 × 20: 10 rows to move, none sideways.
+  const tall = { fit: { width: 10, height: 15 }, room: { width: 40, height: 20 } }
+  expect(zoomed('j', { z: 2, x: 0 }, tall)).toEqual({ z: 2, x: 0, y: 2 })
+  expect(zoomed('down', { z: 2, x: 0, y: 9 }, tall)).toEqual({ z: 2, x: 0, y: 10 })
+  expect(zoomed('k', { z: 2, x: 0, y: 1 }, tall)).toEqual({ z: 2, x: 0, y: 0 })
+  expect(zoomed('up', { z: 1, x: 0 }, tall)).toBeUndefined()
+  expect(zoomed('l', { z: 2, x: 0 }, tall)).toBeUndefined()
   const store = new Map<string, { value: unknown; version: number }>([
     ['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/phone.jpg'], active: 0, showPath: false } }, version: 1 }],
     ['zoom', { value: { z: 2, x: 0, y: 4 }, version: 1 }],
