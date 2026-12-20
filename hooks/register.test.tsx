@@ -96,6 +96,12 @@ test('a flowchart too big to draw quickly shows its source, without being drawn'
   expect(diagram(chains(20, 'x'.repeat(200)))).toBe('')
   expect(Date.now() - began).toBeLessThan(100)
   expect(diagram(chains(10))).toContain('C9_0')
+  // A chain of 25 boxes sent its path search over an endless grid until memory ran out.
+  const chain = (n: number) => `graph TD\n${Array.from({ length: n }, (_, i) => `  N${i} --> N${i + 1}`).join('\n')}`
+  const at = Date.now()
+  expect(diagram(chain(25))).toBe('')
+  expect(Date.now() - at).toBeLessThan(1000)
+  expect(diagram(chain(20))).toContain('N20')
 })
 
 test('a .mmd or .mermaid file is drawn as one diagram in the preview pane, and as code where it is not one', async ($, on) => {
