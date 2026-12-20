@@ -38,12 +38,14 @@ test('a mermaid fence is drawn as a diagram, and as its source where it does not
   const wide = await mount(80)
   expect((await wide.find({ type: 'Text', text: /│ Start │/ }))?.text).toMatch(/│ +Ship +│/)
   expect(await wide.find({ type: 'Text', text: 'source' })).toBeUndefined()
+  expect(await wide.find({ type: 'Text', text: /too wide/ })).toBeUndefined()
   await wide.press({ key: 'copy' })
   expect(copied).toEqual([source])
   await wide.unmount()
   const narrow = await mount(16)
-  // Claude Code doesn't highlight mermaid, so the source is drawn plain.
+  // Claude Code doesn't highlight mermaid, so the source is drawn plain, under a line that says why.
   expect((await narrow.find({ type: 'Text', text: source }))?.text).toBe(source)
+  expect(await narrow.find({ type: 'Text', text: 'too wide to draw here; source shown' })).toBeDefined()
   await narrow.unmount()
 })
 
