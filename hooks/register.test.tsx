@@ -476,6 +476,42 @@ test('a video filmed upright gets an upright place', async ($, on) => {
   await ui.unmount()
 })
 
+test('on a Mac without ffmpeg a video or audio file stays a link, and Claude is not told they are drawn', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('process.run', (_, e) => {
+    if (/^(ffmpeg|ffprobe)$/.test(e.argv[0]!)) throw new Error(`spawn ${e.argv[0]} ENOENT`)
+    return { value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  on('prompt.compose', () => ({ sections: [] }))
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  for (const name of ['clip.mp4', 'song.mp3']) {
+    const ui = await $.ui.mount({
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: name, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: `![${name}](/x/${name})`, isFirstOfReply: true },
+    } as never)
+    expect(await ui.find({ type: 'Image' })).toBeUndefined()
+    expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe(`[${name}](file:///x/${name})`)
+    await ui.unmount()
+  }
+  const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: [], outputStyle: null, traits: [] })
+  expect(told.sections[0]!.text).toContain('![description]')
+  expect(told.sections[0]!.text).not.toMatch(/video|audio/)
+})
+
 test('on Linux Claude hears about pictures even when it is asked before ffmpeg was looked for', async ($, on) => {
   on('session.info', () => ({ value: { platform: 'linux' } as never }))
   on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
