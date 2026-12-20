@@ -1030,8 +1030,8 @@ async function edit($: EngineInterface, path: string, line: number) {
   const argv = editorArgv(await env('VISUAL'), await env('EDITOR'), path, line)
   // It is refused on Windows, after remote input, and while another program holds the terminal.
   const done = await $.process.run(argv, { terminal: true }).catch((err: Error) => err)
-  if (done instanceof Error) return $.ui.toast(`Could not open ${argv[0]} here: ${done.message.split('\n')[0]}. o opens it in its app.`)
-  if (done.exitCode === 127) return $.ui.toast(`${argv[0]} was not found. o opens it in its app.`)
+  if (done instanceof Error) return $.ui.toast(`Could not open ${argv[0]} here: ${done.message.split('\n')[0]}. Press o to open it in its own app.`)
+  if (done.exitCode === 127) return $.ui.toast(`${argv[0]} was not found. Press o to open it in its own app.`)
   const { mtimeMs } = await $.fs.stat(path)
   await update($, seen, () => mtimeMs)
 }
@@ -1198,7 +1198,7 @@ function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolv
         <Box marginTop={2} marginLeft={-2} flexShrink={0} width={3}>
           <Button key={key} plain label="copy" onPress={keepKeys($, async () => {
             const { isCopied } = await $.ui.copy({ text: source, surface })
-            if (!isCopied) return $.ui.toast('Copy failed')
+            if (!isCopied) return $.ui.toast('Could not copy the code')
             await tick($, id)
           })}>
             {isDone ? <Text color={C.done}> ✓ </Text> : <Text dimColor>{` ${icon} `}</Text>}
@@ -1936,7 +1936,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
       ...has(true, 10, () => named('esc', 'close')),
       ...has(true, 12, () => <Button key="copy-path" plain hotkey="c" onPress={async () => {
         const { isCopied } = await $.ui.copy({ text: path, surface: e.surface })
-        await $.ui.toast(isCopied ? 'Path copied' : 'Copy failed')
+        await $.ui.toast(isCopied ? 'Path copied' : 'Could not copy the path')
         if (isCopied) await tick($, 'path')
       }}>{said('path', 'copy path')}</Button>),
       ...has(isAudio, 11, () => <Button key="play" plain onPress={() => toggleAudio($, path)}>{named('space', isPlaying ? 'stop' : 'play')}</Button>),

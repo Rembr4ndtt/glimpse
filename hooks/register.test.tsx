@@ -1379,6 +1379,6 @@ test('e hands the file to the editor at the match, and says why and what else to
   const { pane } = await textPane($, on, { path: '/w/app.py', query: 'again', at: 0, isOpen: false, jump: 1 }, runs, toasts)
   await pane.press({ key: 'edit' })
   expect(runs.find(r => r.terminal)?.argv).toEqual(['vim', '+3', '/w/app.py'])
-  expect(toasts.join()).toMatch(/^Could not open vim here: .+\. o opens it in its app\.$/)
+  expect(toasts.join()).toMatch(/^Could not open vim here: .+\. Press o to open it in its own app\.$/)
   await pane.unmount()
 })
