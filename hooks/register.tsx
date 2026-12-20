@@ -4,7 +4,7 @@ import { chart } from './charts'
 import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
-import type { Pasted, Preview } from '../types'
+import type { Pasted, Preview, Search } from '../types'
 
 // Two palettes, picked in /config (userConfig `palette`). `theme` uses the colors Claude Code's own replies use,
 // read off its rendering: inline code in the `permission` key, bold as plain bold, links bright blue; theme keys
@@ -35,6 +35,8 @@ const seen = atom({ plugin: 'glimpse', key: 'seen' } as const, 0)
 const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
 // The pictures in the prompt draft, by their [Image #n] token, shown above the prompt as Codex does.
 const pasted = atom({ plugin: 'glimpse', key: 'pasted' } as const, [] as Pasted[])
+// The preview's search, for one file at a time.
+const searchAt = atom({ plugin: 'glimpse', key: 'search' } as const, { path: '', query: '', at: 0, isOpen: false, jump: 0 } as Search)
 
 export type Span = { text: string; kind: 'plain' | 'bold' | 'code' }
 export type Block =
@@ -440,7 +442,10 @@ type Job =
   | { kind: 'show'; id: string; paths: string[]; budget: number }
   | { kind: 'warm' }
   | { kind: 'swap'; id: string; pictures: (Picture | undefined)[] }
-type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void }
+  | { kind: 'edit'; path: string; line: number }
+  | { kind: 'reveal' }
+  | { kind: 'focus'; key: string }
+type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void; edit: void; reveal: unknown; focus: unknown }
 const jobs: { job: Job; done: (value: never) => void; fail: (why: unknown) => void }[] = []
 let wake: (() => void) | undefined
 function ask<K extends Job['kind']>($: EngineInterface, job: Job & { kind: K }): Promise<Results[K]> {
@@ -457,6 +462,9 @@ function work($: EngineInterface, job: Job): Promise<unknown> {
   if (job.kind === 'warm') return warm($)
   if (job.kind === 'swap') return swapIn($, job.id, job.pictures)
   if (job.kind === 'settle') return settlePane($)
+  if (job.kind === 'edit') return edit($, job.path, job.line)
+  if (job.kind === 'reveal') return reveal($)
+  if (job.kind === 'focus') return $.ui.focus({ requestId: PANE, key: job.key })
   return showPictures($, job.id, job.paths, job.budget)
 }
 async function serve($: EngineInterface) {
@@ -795,6 +803,102 @@ export function zoomed(key: string, at: { z: number; x: number }, max: number) {
 // What the preview drew last, for its keys: whether its picture zooms, how far it moves sideways, and whether it is taller
 // than the pane, which then scrolls it.
 let zoomView = { isZoomable: false, panMax: 0, isTall: false }
+
+// A text file as the preview draws it: rows `width` cells wide, each line numbered on its first row, and the keyword's
+// matches, found as written in any case, as parts holding their number. `at` picks the current match, wrapping both
+// ways. A drawing holds 100,000 characters: past `budget` the rows stop.
+export type Row = { n: number; parts: { text: string; hit?: number }[] }
+export function textRows(text: string, width: number, query: string, at: number, budget = 96_000) {
+  const lines = text.replace(/\r\n?/g, '\n').replace(/\n$/, '').split('\n')
+  const gutter = String(lines.length).length + 1
+  const find = query ? new RegExp(pattern(query), 'giu') : undefined
+  const rows: Row[] = []
+  // The line of each match, by its number.
+  const lineOf: number[] = []
+  let isCut = false
+  for (let i = 0; i < lines.length && !isCut; i++) {
+    const line = untabbed(lines[i]!)
+    const hits = find ? [...line.matchAll(find)].map(m => [m.index, m.index + m[0].length, lineOf.push(i + 1) - 1] as const) : []
+    let start = 0
+    let n = i + 1
+    for (const end of breaks(line, width)) {
+      if ((budget -= end - start + gutter + 1) < 0) {
+        isCut = true
+        break
+      }
+      const parts: Row['parts'] = []
+      let from = start
+      for (const [s, e, k] of hits) {
+        if (e <= start || s >= end) continue
+        if (s > from) parts.push({ text: line.slice(from, s) })
+        const to = Math.min(e, end)
+        parts.push({ text: line.slice(Math.max(s, start), to), hit: k })
+        from = to
+      }
+      if (end > from || !parts.length) parts.push({ text: line.slice(from, end) })
+      rows.push({ n, parts })
+      n = 0
+      start = end
+    }
+  }
+  const count = lineOf.length
+  const current = count ? ((at % count) + count) % count : -1
+  return { rows, gutter, isCut, count, current, line: lineOf[current] ?? 0, hitRow: rows.findIndex(r => r.parts.some(p => p.hit === current)) }
+}
+// Tabs as spaces to the next stop of 4, and control characters as �: the terminal would act on them.
+function untabbed(line: string) {
+  let out = ''
+  for (const [i, part] of line.replace(/[\0-\x08\x0b-\x1f\x7f]/g, '\uFFFD').split('\t').entries()) out += (i ? ' '.repeat(4 - (out.length % 4)) : '') + part
+  return out
+}
+// Where a line breaks into rows of `width` cells: wide characters take two, marks none.
+function breaks(line: string, width: number) {
+  const ends: number[] = []
+  let used = 0
+  let at = 0
+  for (const ch of line) {
+    const w = /[\p{M}\u200B-\u200F]/u.test(ch) ? 0 : WIDE.test(ch) ? 2 : 1
+    if (used && used + w > width) {
+      ends.push(at)
+      used = 0
+    }
+    used += w
+    at += ch.length
+  }
+  ends.push(at)
+  return ends
+}
+// Enter in the search field: a new keyword jumps to its first match, the same one to the next; an empty one ends it.
+export const submitted = (s: Search, path: string, value: string): Search =>
+  value ? { path, query: value, at: s.path === path && s.query === value ? s.at + 1 : 0, isOpen: true, jump: s.jump + 1 }
+    : { path, query: '', at: 0, isOpen: false, jump: s.jump + 1 }
+// What the preview drew last, for its keys: whether its search field holds them, its matches, and the current one's line.
+let isSearchFocused = false
+let textView = { count: 0, line: 0 }
+
+// The person's terminal editor: $VISUAL, else $EDITOR, else nano, as words with no shell between. Those known to read
+// +line open at it.
+export function editorArgv(visual: string, editor: string, path: string, line: number) {
+  const argv = (visual.trim() || editor.trim() || 'nano').split(/\s+/)
+  const name = argv[0]!.split(/[\\/]/).pop()!.replace(/\.exe$/i, '')
+  return [...argv, ...(line > 0 && /^(nano|vi|vim|nvim|emacs)$/.test(name) ? [`+${line}`] : []), path]
+}
+// Scrolls the preview to the current match, drawn under a new key at each jump, once it is drawn.
+async function reveal($: EngineInterface) {
+  return $.ui.scroll({ in: PANE, to: { key: `search-hit-${(await read($, searchAt)).jump}` }, block: 'center' })
+}
+// Runs on the session's $: an editor stays open far longer than a drawing does. The preview then shows the save.
+async function edit($: EngineInterface, path: string, line: number) {
+  if (!isWhole(path)) return
+  const env = (name: string) => output($, ['printenv', name]).catch(() => '')
+  const argv = editorArgv(await env('VISUAL'), await env('EDITOR'), path, line)
+  // It is refused on Windows, after remote input, and while another program holds the terminal.
+  const done = await $.process.run(argv, { terminal: true }).catch((err: Error) => err)
+  if (done instanceof Error) return $.ui.toast(`Could not open ${argv[0]} here: ${done.message.split('\n')[0]}. o opens it in its app.`)
+  if (done.exitCode === 127) return $.ui.toast(`${argv[0]} was not found. o opens it in its app.`)
+  const { mtimeMs } = await $.fs.stat(path)
+  await update($, seen, () => mtimeMs)
+}
 
 // Opens a file in the preview pane: a new tab, or the one that holds it already.
 async function openPreview($: EngineInterface, path: string) {
@@ -1517,7 +1621,7 @@ export const register: Register = (on, options) => {
     void serve($)
     void measureSession($).catch(() => undefined)
     if (await isMac($)) void sweep($).catch(() => undefined)
-    await $.command.register({ name: 'preview', description: 'Open a file (md, pdf, picture, video, audio) in the preview pane: /preview <path>' }).catch(() => undefined)
+    await $.command.register({ name: 'preview', description: 'Open a file (md, code or text, pdf, picture, video, audio) in the preview pane: /preview <path>' }).catch(() => undefined)
     // Watch the active tab: a save redraws the preview.
     $.clock.every(1000, async () => {
       const p = await read($, preview)
@@ -1620,7 +1724,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     isPaneFocused = e.props.isFocused
     const ui = $.ui.resolve(e)
-    const { Box, Text, Button, Image } = ui
+    const { Box, Text, Button, Image, Input } = ui
     const p: Preview = await read($, preview)
     // Read so that a save draws the pane again; the file itself says when it was saved.
     await read($, seen)
@@ -1647,6 +1751,25 @@ function track(id: string, at?: { first: number; last: number } | null) {
     const said = (id: string, what: string) => (done === id ? <Text color={C.done}>{'✓ copied'.padEnd(what.length)}</Text> : <Text dimColor>{what}</Text>)
     const has = (is: boolean, wide: number, item: () => JSX.Element) => (is ? [{ wide, item: item() }] : [])
     const pages = isPdf ? await pdfCount($, path, mtime).catch(() => 1) : 1
+    // shortcut: a long file shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
+    // Reading is bounded too: $.fs.read refuses a whole file over 4 MiB.
+    const fileText = isMedia(path) ? undefined : await $.fs.read(path, { length: MD_READ }).catch(() => undefined)
+    // Any other file that holds no NUL is text: code, config, dotfiles, logs.
+    const isText = fileText !== undefined && !fileText.includes('\0')
+    const s = await read($, searchAt)
+    const sought = s.path === path ? s : { path, query: '', at: 0, isOpen: false, jump: s.jump }
+    if (!sought.isOpen) isSearchFocused = false
+    // Markdown is searched in its source: while a search is on, it shows as text too, so its matches can be marked.
+    const isSearching = isText && (sought.isOpen || !!sought.query)
+    const later = (job: Job) => void ask($, job).catch(() => undefined)
+    const jump = async (change: (q: Search) => Search) => {
+      await update($, searchAt, q => change(q.path === path ? q : { ...sought, jump: q.jump }))
+      later({ kind: 'reveal' })
+    }
+    const openSearch = async () => {
+      await update($, searchAt, q => ({ ...(q.path === path ? q : sought), isOpen: true }))
+      later({ kind: 'focus', key: 'search' })
+    }
     const turn = (by: number) => update($, pdfPageAt, n => Math.min(Math.max(1, n + by), pages))
     // Each with the cells it takes, for the lines they wrap into.
     const keys = [
@@ -1665,8 +1788,12 @@ function track(id: string, at?: { first: number; last: number } | null) {
       ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
       ...has(isZoomable, 9, () => named('+/-', 'zoom')),
       ...has(isZoomable, 6, () => named('0', 'fit')),
+      ...has(isText, 9, () => <Button key="search-open" plain hotkey="/" onPress={openSearch}><Text dimColor>search</Text></Button>),
+      ...has(isText && !!sought.query, 7, () => <Button key="search-next" plain hotkey="n" onPress={() => jump(q => ({ ...q, at: q.at + 1, jump: q.jump + 1 }))}><Text dimColor>next</Text></Button>),
+      ...has(isText && !!sought.query, 11, () => named('N', 'previous')),
+      ...has(isText, 7, () => <Button key="edit" plain hotkey="e" onPress={() => later({ kind: 'edit', path, line: textView.line })}><Text dimColor>edit</Text></Button>),
     ]
-    const lines = wrapped(p.tabs.map(t => short(t).length + 6), columns) + 1 + (p.showPath ? Math.ceil(path.length / columns) : 0) + wrapped(keys.map(k => k.wide + 3), columns)
+    const lines = wrapped(p.tabs.map(t => short(t).length + 6), columns) + 1 + (sought.isOpen ? 1 : 0) + (p.showPath ? Math.ceil(path.length / columns) : 0) + wrapped(keys.map(k => k.wide + 3), columns)
     const bodyRows = e.props.scroll?.bodyRows ?? (e.viewport?.rows ?? 30) - 4
     const room = { width: columns, height: Math.max(4, bodyRows - lines - 2) }
     const seat = `${e.props.bodyColumns}x${bodyRows}`
@@ -1701,9 +1828,21 @@ function track(id: string, at?: { first: number; last: number } | null) {
     const setZoom = (key: string) => update($, zoomAt, at => zoomed(key, at, panMax) ?? at)
     const size = isDragged ? held!.size : isPdf ? (pdf ? `page ${pdf.page} / ${pdf.pages}` : '') : canShow ? await once(infos, $, `${path}@${mtime}`, () => ask($, { kind: 'size', path })).catch(() => { infos.delete(`${path}@${mtime}`); return '' }) : ''
     if (picture) held = { path, size, picture }
-    // shortcut: a long md shows its first 90k characters (one drawing holds 100k); paging it is the upgrade.
-    // Reading is bounded too: $.fs.read refuses a whole file over 4 MiB.
-    const mdText = isMd ? await $.fs.read(path, { length: MD_READ }).catch(() => undefined) : undefined
+    const mdText = isMd && !isSearching ? fileText : undefined
+    // The pane keeps a column for its scroll mark.
+    const code = isText && (!isMd || isSearching) ? textRows(fileText!.slice(0, MD_CHARS), columns - 1 - String(fileText!.split('\n').length).length - 1, sought.query, sought.at) : undefined
+    textView = { count: code?.count ?? 0, line: code?.line ?? 0 }
+    const isCodeCut = !!code && (code.isCut || fileText!.length > MD_CHARS || new TextEncoder().encode(fileText).length >= MD_READ)
+    const found = !sought.query ? '' : code?.count ? `${code.current + 1}/${code.count}` : 'no match'
+    // Rows in one Text a column, numbers beside them: a few elements however long the file. The current match's row
+    // stands apart under its own key, for the pane to scroll to.
+    const numbered = (rows: Row[], key: string) => rows.length ? (
+      <Box key={key} flexDirection="row">
+        <Box width={code!.gutter} flexShrink={0}><Text dimColor>{rows.map(r => (r.n ? String(r.n).padStart(code!.gutter - 1) : '')).join('\n')}</Text></Box>
+        <Text wrap="truncate-end">{rows.flatMap((r, i) => [...(i ? ['\n'] : []), ...r.parts.map(part => (part.hit === undefined ? part.text
+          : <Text bold color={C.link} inverse={part.hit === code!.current}>{part.text}</Text>))])}</Text>
+      </Box>
+    ) : undefined
     // A read that filled its whole length stopped before the file's end.
     const isCut = mdText !== undefined && (mdText.length > MD_CHARS || new TextEncoder().encode(mdText).length >= MD_READ)
     const cut = mdText === undefined ? undefined : isCut ? mdText.slice(0, MD_CHARS) : mdText
@@ -1715,7 +1854,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
       return { ...q, tabs, active: at < q.active ? q.active - 1 : Math.min(q.active, Math.max(0, tabs.length - 1)) }
     }).then(async () => ((await read($, preview)).tabs.length ? undefined : $.ui.close({ id: PANE })))
     return (
-      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && !isTall && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
+      <Box flexDirection="column" flexGrow={1} paddingX={1} {...(md === undefined && !code && !isTall && e.props.placement !== 'inline' ? { height: bodyRows } : {})}>
         <Box flexDirection="row" flexWrap="wrap">
           {p.tabs.map((tab, i) => (
             <Box key={`tab-${i}-box`} flexDirection="row" marginRight={1}>
@@ -1727,14 +1866,31 @@ function track(id: string, at?: { first: number; last: number } | null) {
           ))}
         </Box>
         <Box flexDirection="row">
-          <Text dimColor>{[ext, size].filter(Boolean).join(' · ')}</Text>
+          <Text dimColor>{[ext, size, !sought.isOpen && found && `/${sought.query} ${found}`].filter(Boolean).join(' · ')}</Text>
           {isZoomable && <Text dimColor> · </Text>}
           {isZoomable && <Button key="zoom-out" plain label="zoom out" onPress={() => setZoom('-')}><Text dimColor>[−]</Text></Button>}
           {isZoomable && <Text dimColor>{` ${Math.round(zoom.z * 100)}% `}</Text>}
           {isZoomable && <Button key="zoom-in" plain label="zoom in" onPress={() => setZoom('+')}><Text dimColor>[+]</Text></Button>}
         </Box>
+        {sought.isOpen && (
+          <Box flexDirection="row">
+            <Box flexGrow={1}><Input key="search" label="/ " placeholder="search" value={sought.query} submitLabel="find" onSubmit={value => {
+              void jump(q => submitted(q, path, value)).then(() => (value ? undefined : later({ kind: 'focus', key: 'search-open' })))
+            }} /></Box>
+            {found && <Text dimColor>{` ${found}`}</Text>}
+          </Box>
+        )}
         {p.showPath && <Text color={C.code}>{path}</Text>}
-        {md !== undefined ? (
+        {code ? (
+          <Box overflowY="scroll" flexDirection="column" paddingTop={1}>
+            {code.hitRow < 0 ? numbered(code.rows, 'text') : [
+              numbered(code.rows.slice(0, code.hitRow), 'text-above'),
+              numbered([code.rows[code.hitRow]!], `search-hit-${sought.jump}`),
+              numbered(code.rows.slice(code.hitRow + 1), 'text-below'),
+            ]}
+            {isCodeCut && <Box marginTop={1}><Text dimColor>Preview cut here: the file is longer. o opens it whole.</Text></Box>}
+          </Box>
+        ) : md !== undefined ? (
           <Box overflowY="scroll" flexDirection="column">
             {page($, ui, e.surface, md, path, columns, done, await copyIcon($))}
             {isCut && <Box marginTop={1}><Text dimColor>Preview cut here: the file is longer. o opens it whole.</Text></Box>}
@@ -1784,12 +1940,37 @@ function track(id: string, at?: { first: number; last: number } | null) {
     return {}
   })
 
+  // Shift+N goes to the previous match; n is its Button's hotkey, which can't tell the two apart. Typed in the search
+  // field, it is a letter.
+  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (!(e.key === 'N' || (e.key === 'n' && e.shift)) || e.ctrl || e.meta || isSearchFocused || !textView.count) return next(e)
+    void update($, searchAt, q => ({ ...q, at: q.at - 1, jump: q.jump + 1 }))
+      .then(() => ask($, { kind: 'reveal' }))
+      .catch(() => undefined)
+    return {}
+  })
+
+  // Which element of the preview holds the keys: Esc leaves the search field before it closes the preview.
+  on('ui.focus', async ($, e, next) => {
+    const done = await next(e)
+    if (e.component === 'Pane' && e.requestId === PANE && !done.deny) isSearchFocused = e.element === 'search'
+    return done
+  })
+
   // Esc closes the preview wherever the keys are, the pane's own included: while a turn runs the engine would stop the
-  // turn instead. The next Esc, with the preview gone, is Claude Code's again.
+  // turn instead. The next Esc, with the preview gone, is Claude Code's again. In the search field it leaves the field,
+  // keeping the keyword, and the keys stay in the preview.
   for (const component of ['Prompt', 'AbovePrompt', 'Pane'] as const)
     on('ui.key', { component, key: 'escape' }, async ($, e, next) => {
       // An open completion menu takes the key first.
       if (e.action?.startsWith('autocomplete:') || !(await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)) return next(e)
+      if (component === 'Pane' && isSearchFocused) {
+        isSearchFocused = false
+        void update($, searchAt, q => ({ ...q, isOpen: false }))
+          .then(() => ask($, { kind: 'focus', key: 'search-open' }))
+          .catch(() => undefined)
+        return {}
+      }
       void $.ui.close({ id: PANE })
       return {}
     })
@@ -1804,6 +1985,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
       const now = await read($, playing)
       if (now && (await read($, preview)).tabs.includes(now)) await toggleAudio($, now)
       await update($, preview, q => ({ ...q, tabs: [], active: 0 }))
+      await update($, searchAt, q => ({ ...q, path: '', query: '', isOpen: false }))
     }
     return closed
   })
