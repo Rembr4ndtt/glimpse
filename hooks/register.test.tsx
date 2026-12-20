@@ -360,6 +360,33 @@ test('an SVG is drawn as a picture as large as its place, whatever size it says,
   await pane.unmount()
 })
 
+test('an SVG is drawn at the size it states, as a picture of that size is: an icon never fills the reply', async ($, on) => {
+  const said: Record<string, string> = { '/a/icon.svg': '100.000', '/a/logo.svg': '400.000' }
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  // sips reads the size an SVG states, or its viewBox: a square icon, and a logo twice as wide as high.
+  on('process.run', (_, e) => {
+    const file = e.argv.find(a => a.endsWith('.svg')) ?? ''
+    const w = said[file] ?? '100.000', h = file === '/a/logo.svg' ? '200.000' : w
+    return { value: { exitCode: 0, stdout: `${file}\n  pixelWidth: ${w}\n  pixelHeight: ${h}`, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const columns = async (path: string) => {
+    const ui = await $.ui.mount({
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: path, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+      props: { text: `![x](${path})`, isFirstOfReply: true },
+    } as never)
+    const image = (await ui.find({ type: 'Image' }))?.props.columns
+    await ui.unmount()
+    return image
+  }
+  // 400 by 200 CSS pixels are 800 by 400 on a Retina screen: 50 columns. The icon is raised as a small picture is.
+  expect(await columns('/a/logo.svg')).toBe(50)
+  expect(await columns('/a/icon.svg')).toBe(40)
+})
+
 test('on Linux an SVG is drawn with rsvg-convert, and stays a link where it is missing', async ($, on) => {
   let hasRsvg = false
   const ran: string[][] = []
