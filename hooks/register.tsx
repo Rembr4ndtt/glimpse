@@ -763,7 +763,19 @@ const ownPastes = new Set<string>()
 // One drop or paste of several files gives them in order; Claude Code may number them in one change or one by one.
 let queue: string[] = []
 let queuedAt = 0
+// Claude Code keeps each pasted picture as <tmp>/claude-<uid>/<project>/<session>/images/<n>.png, its tmp being
+// CLAUDE_CODE_TMPDIR, else /tmp (seen on 2.1.353): the very file of that token, whatever the clipboard holds since. Found by
+// the session's id, whatever the project's folder is called.
+async function keptPaste($: EngineInterface, n: number) {
+  const id = await $.session.id()
+  if (!/^[\w-]+$/.test(id)) return undefined
+  return (await output($, ['sh', '-c', 'for f in "${CLAUDE_CODE_TMPDIR:-/tmp}"/claude-"$(id -u)"/*/"$1"/images/"$2".png; do [ -f "$f" ] && { echo "$f"; break; }; done', 'sh', id, String(n)])) || undefined
+}
+// The file kept for that token; else, on macOS, what the clipboard or the last drop holds.
 export async function nextPicture($: EngineInterface, n: number) {
+  const kept = await keptPaste($, n).catch(() => undefined)
+  if (kept) return kept
+  if (!(await isMac($))) return undefined
   if (!queue.length || Date.now() - queuedAt > 3000) {
     const to = `${await temp($)}/paste-${Date.now()}-${n}.png`
     const r = await $.process.run(['osascript', '-l', 'JavaScript', '-e', PICTURE_READ, to])
@@ -783,7 +795,7 @@ let sent = 0
 // Whether the prompt was last drawn in fullscreen: where Claude Code shows pasted pictures there, none is looked up.
 let isPromptFullscreen = false
 async function syncPasted($: EngineInterface, draft: string) {
-  if (!(await isMac($)) || drawsThumbnails(own, isPromptFullscreen, PASTED_SINCE)) return
+  if (!(await hasDrawing($)) || drawsThumbnails(own, isPromptFullscreen, PASTED_SINCE)) return
   const tokens = [...draft.matchAll(/\[Image #(\d+)\]/g)].map(m => Number(m[1]))
   const list = await read($, pasted)
   const fresh = tokens.filter(n => !list.some(x => x.n === n) && !resolving.has(n))

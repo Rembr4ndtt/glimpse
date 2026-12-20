@@ -227,7 +227,7 @@ Run `/config` and set Glimpse's **Palette**:
 - **A picture stays empty or shows only its name:** the file may have moved, or your terminal can't draw pictures. Run `/preview <path>`, then press `o` to open it in its own app.
 - **"poppler is missing":** run `brew install poppler`, or `sudo apt install poppler-utils` on Linux.
 - **The copy icon is an empty box:** your terminal font has no icons. Ghostty and kitty include them; elsewhere, use a [Nerd Font](https://www.nerdfonts.com).
-- **A thumbnail shows the wrong picture:** Claude Code doesn't tell plugins which file was pasted, so Glimpse looks it up. Pasting from a menu with the mouse can fool it. Claude still gets the right picture.
+- **A thumbnail shows the wrong picture:** Glimpse shows the copy Claude Code keeps of each pasted picture. Where it finds none, on macOS it reads the clipboard instead, and pasting from a menu with the mouse can fool that. Claude still gets the right picture.
 - **A long file is cut:** the preview stops at 90,000 characters. Press `o` to open the whole file.
 - **`space` plays nothing on Linux:** your ffmpeg came without `ffplay`. Install your distribution's full ffmpeg package.
 
