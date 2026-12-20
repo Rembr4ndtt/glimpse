@@ -5,6 +5,7 @@ import { renderMermaidASCII } from './vendor/mermaid-ascii.js'
 import type { EngineInterface, Register, RenderInputOf, RenderSurface } from 'claude-code'
 
 import type { Pasted, Preview, Search } from '../types'
+import type { Pointer } from './pointer'
 
 // Two palettes, picked in /config (userConfig `palette`). `theme` uses the colors Claude Code's own replies use,
 // read off its rendering: inline code in the `permission` key, bold as plain bold, links bright blue; theme keys
@@ -968,6 +969,12 @@ export function zoomed(key: string, at: Zoom, v: ZoomView): Zoom | undefined {
   if (r.y && (key === 'k' || key === 'up')) return { ...now, y: Math.max(0, now.y - 2) }
   if (r.y && (key === 'j' || key === 'down')) return { ...now, y: Math.min(r.y, now.y + 2) }
   return undefined
+}
+// A press on the preview's picture, from where it found the zoom: a drag moves the picture by the cells moved, a click
+// without a move zooms one step in, centred on the point clicked. undefined: nothing to change yet.
+export function pointed(p: Pointer, from: Zoom, v: ZoomView): Zoom | undefined {
+  if (p.isMoved) return shownZoom(v, { ...from, x: from.x - p.dx, y: (from.y ?? 0) - p.dy })
+  return p.isUp ? zoomTo(v, from, stepIn(shownZoom(v, from).z), { x: p.x, y: p.y }) : undefined
 }
 // What the preview drew last, for its keys: whether its picture zooms, what it zooms in, and its zoom as drawn.
 let zoomView: { isZoomable: boolean; view?: ZoomView; at: Zoom } = { isZoomable: false, at: { z: 1, x: 0 } }
@@ -1979,6 +1986,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
     isPaneFocused = e.props.isFocused
     const ui = $.ui.resolve(e)
     const { Box, Text, Button, Image, Input } = ui
+    // Not every surface draws one.
+    const Client = 'Client' in ui ? ui.Client : undefined
     const p: Preview = await read($, preview)
     // Read so that a save draws the pane again; the file itself says when it was saved.
     await read($, seen)
@@ -2047,10 +2056,10 @@ function track(id: string, at?: { first: number; last: number } | null) {
       ...has(pages > 1, 12, () => <Button key="pdf-prev" plain hotkey="[" onPress={() => turn(-1)}><Text dimColor>prev page</Text></Button>),
       ...has(pages > 1, 12, () => <Button key="pdf-next" plain hotkey="]" onPress={() => turn(1)}><Text dimColor>next page</Text></Button>),
       ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
-      ...has(isZoomable, 9, () => named('+/-', 'zoom')),
+      ...has(isZoomable, 17, () => named('click / +/-', 'zoom')),
       ...has(isZoomable, 6, () => named('0', 'fit')),
       // Fitted, a picture fills the preview's width or height, so any zoom in takes it past the edges.
-      ...has(isZoomable && stored.z > 1, 21, () => named('h j k l / wheel', 'move')),
+      ...has(isZoomable && stored.z > 1, 20, () => named('drag / h j k l', 'move')),
       ...has(isText, 9, () => <Button key="search-open" plain hotkey="/" onPress={openSearch}><Text dimColor>search</Text></Button>),
       ...has(isText && !!sought.query, 7, () => <Button key="search-next" plain hotkey="n" onPress={() => jump(q => ({ ...q, at: q.at + 1, jump: q.jump + 1 }))}><Text dimColor>next</Text></Button>),
       ...has(isText && !!sought.query, 11, () => named('N', 'previous')),
@@ -2166,16 +2175,21 @@ function track(id: string, at?: { first: number; last: number } | null) {
           </Box>
         ) : (
           <Box flexGrow={1} flexDirection="column" justifyContent="center" alignItems="center" overflow="hidden">
-            {isDragged && !picture ? undefined : picture && cells && (panMax || tallMax) ? (
-              // Larger than the pane: a window the pane's size over it, moved by h j k l. The pane itself never scrolls it:
-              // scrolled, the picture was drawn over the tabs and the zoom line.
-              <Box key="zoom-window" width={room.width} height={Math.min(room.height, cells.height)} overflow="hidden">
+            {isDragged && !picture ? undefined : picture && cells ? (
+              // A window the pane's size over the picture, moved by h j k l, the wheel and a drag. The pane itself never
+              // scrolls it: scrolled, the picture was drawn over the tabs and the zoom line.
+              <Box key="zoom-window" position="relative" width={room.width} height={Math.min(room.height, cells.height)} overflow="hidden">
                 <Box key="zoom-picture" marginLeft={shift} marginTop={-zoom.y} flexShrink={0} width={cells.width} height={cells.height}>
                   <Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} />
                 </Box>
+                {isZoomable && Client && (
+                  // Over it, a layer that draws nothing and only hears the pointer: a Client can't hold the Image itself.
+                  <Box key="zoom-pointer-box" position="absolute" top={0} left={0}>
+                    <Client key="zoom-pointer" module="./pointer.tsx" width={room.width} height={Math.min(room.height, cells.height)} props={{}} />
+                  </Box>
+                )}
               </Box>
-            ) : picture && cells ? <Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} />
-              : <Text dimColor>{canShow || isMd ? `Cannot read ${name(path)}${why ? ` (${why})` : ''}` : `${name(path)} has no preview here; o opens it.`}</Text>}
+            ) : <Text dimColor>{canShow || isMd ? `Cannot read ${name(path)}${why ? ` (${why})` : ''}` : `${name(path)} has no preview here; o opens it.`}</Text>}
           </Box>
         )}
         <Box flexDirection="row" flexWrap="wrap">
@@ -2226,6 +2240,21 @@ function track(id: string, at?: { first: number; last: number } | null) {
   // Last of the preview's keys: one it names that nothing above took stops here. Typed in the search field, it is a letter.
   on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) =>
     e.ctrl || e.meta || isSearchFocused || e.action?.startsWith('pane:scroll') || !paneTakes(e.key, paneHotkeys) ? next(e) : {})
+
+  // A press on the preview's picture, from its pointer layer. Each press is measured from the zoom it found.
+  let grab: { n: number; at: Zoom } = { n: 0, at: { z: 1, x: 0 } }
+  on('ui.message', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    if (e.element !== 'zoom-pointer') return next(e)
+    const p = e.data as Pointer
+    const { view } = zoomView
+    if (!view || typeof p?.n !== 'number') return {}
+    if (p.n !== grab.n) grab = { n: p.n, at: zoomView.at }
+    const to = pointed(p, grab.at, view)
+    // A layer drawn anew counts its presses from 1 again.
+    if (p.isUp) grab = { n: 0, at: grab.at }
+    if (to) await update($, zoomAt, () => to)
+    return {}
+  })
 
   // The preview's scrolls: each tab's place is kept, and a tab drawn anew is moved back to its own.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
