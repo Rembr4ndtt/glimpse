@@ -789,15 +789,14 @@ test('reply pictures are large enough to read; a click enlarges one to the reply
   } as never)
   let ui = await mount()
   const sizes = async () => { await ui.unmount(); ui = await mount(); return (await ui.findAll({ type: 'Image' })).map(i => [i.props.columns, i.props.rows]) }
-  // At most 80 columns by 40 rows; clicked, as wide as the reply (114 columns, less the frame) and the screen allows.
-  expect(await sizes()).toEqual([[80, 38], [80, 38]])
-  await ui.press({ key: 'img-0' })
-  expect(await sizes()).toEqual([[112, 53], [80, 38]])
-  await ui.press({ key: 'img-0' })
+  // At most 80 columns by 40 rows; a click on the picture or its name opens it in the preview, and the picture keeps its size.
   expect(await sizes()).toEqual([[80, 38], [80, 38]])
   expect(opened).toEqual([])
-  await ui.press({ key: 'name-1' })
+  await ui.press({ key: 'img-0' })
   expect(opened).toEqual(['preview'])
+  expect(await sizes()).toEqual([[80, 38], [80, 38]])
+  await ui.press({ key: 'name-1' })
+  expect(opened).toEqual(['preview', 'preview'])
   await ui.unmount()
 })
 

@@ -23,7 +23,6 @@ const copied = atom({ plugin: 'glimpse', key: 'copied' } as const, '')
 // The audio file playing now, '' when none.
 const playing = atom({ plugin: 'glimpse', key: 'playing' } as const, '')
 // The reply picture shown twice as large, as `requestId:index`; '' when none.
-const enlarged = atom({ plugin: 'glimpse', key: 'enlarged' } as const, '')
 // The files open in the preview pane, as tabs.
 const preview = atom({ plugin: 'glimpse', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
 // The PDF page shown, and the active file's modification time: a save redraws the pane.
@@ -305,7 +304,7 @@ const WHOLE = 1.9 * 1024 * 1024
 // A cell in pixels on a Retina screen; the preview asks the terminal for its own, which tmux does not pass on.
 const CELL: Shape = { width: 16, height: 34 }
 // A picture in a reply: at most 80 columns by 40 rows, as large as Claude Code's own once clicked, so a screenshot's text
-// reads. A click shows it as wide as the reply.
+// reads. A click opens it in the preview, where it zooms; enlarged in place it was heavy and looked like Claude Code's.
 const PLACE: Shape = { width: 80, height: 40 }
 // Converted once, at most this large, for both sizes: the terminal scales it down well enough.
 const INLINE: Shape = { width: 160 * CELL.width, height: 60 * CELL.height }
@@ -1362,7 +1361,6 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   const icon = hasCode ? await copyIcon($) : ''
   const nowPlaying = parts.some(p => p.kind === 'image' && AUDIO.test(p.path)) ? await read($, playing) : ''
   const isThumb = (p?: Block) => p?.kind === 'image' && !AUDIO.test(p.path) && !VIDEO.test(p.path)
-  const large = parts.some(isThumb) ? await read($, enlarged) : ''
   const width = Math.max(20, (e.viewport?.columns ?? 80) - 6)
   // A picture is never taller than the screen, less the prompt below it.
   const tall = Math.max(7, (e.viewport?.rows ?? 40) - 8)
@@ -1378,7 +1376,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
       {s.map(p => (p.kind === 'bold' ? <Text bold color={C.bold}>{p.text}</Text> : p.kind === 'code' ? <Text color={C.code}>{p.text}</Text> : p.text))}
     </Text>
   )
-  // Inline pictures, as Claude Code draws its own: a click enlarges one, its file name opens the preview pane.
+  // Inline pictures: a click on one or on its file name opens it in the preview pane.
   // Share the tree's 2 MiB among the reply's pictures, with a little room for everything else.
   const budget = Math.floor(WHOLE / Math.max(1, parts.filter(p => p.kind === 'image').length))
   const paths = parts.flatMap(p => (p.kind === 'image' ? [p.path] : []))
@@ -1458,15 +1456,13 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
         </Box>
       )
     }
-    const id = `${e.requestId}:${i}`
-    const max = large === id ? { width: width - 2, height: tall } : { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) }
-    const { width: columns, height: rows } = inCells(picture, max)
+    const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) })
     // A button starts one column in; the picture lines up with its frame.
     return (
       <Box flexDirection="column" marginRight={1}>
         <Box borderStyle="single" borderColor={C.frame} width={columns + 2}>
           <Box marginLeft={-1}>
-            <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={keepKeys($, () => update($, enlarged, v => (v === id ? '' : id)))}>
+            <Button key={`img-${i}`} plain label={p.alt || p.path} onPress={() => openPreview($, p.path)}>
               {drawn(picture, columns, rows, p.alt || p.path, i)}
             </Button>
           </Box>
