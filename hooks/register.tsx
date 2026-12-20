@@ -1820,7 +1820,8 @@ export const register: Register = (on, options) => {
     void serve($)
     void measureSession($).catch(() => undefined)
     if (await isMac($)) void sweep($).catch(() => undefined)
-    await $.command.register({ name: 'preview', description: 'Open a file (md, code or text, pdf, picture, video, audio) in the preview pane: /preview <path>' }).catch(() => undefined)
+    // At once, even while Claude works: it only opens the pane.
+    await $.command.register({ name: 'preview', description: 'Open a file (md, code or text, pdf, picture, video, audio) in the preview pane: /preview <path>', immediate: true }).catch(() => undefined)
     // Watch the active tab: a save redraws the preview.
     $.clock.every(1000, async () => {
       const p = await read($, preview)
@@ -1866,13 +1867,15 @@ export const register: Register = (on, options) => {
 
   on('command.run', { command: 'preview' }, async ($, e) => {
     let path = e.args.trim().replace(/^["']|["']$/g, '')
-    if (!path) return { text: 'Usage: /preview <path>' }
+    // What it says is for the person: Claude never reads it.
+    if (!path) return { text: 'Usage: /preview <path>', isTextDisplayOnly: true }
     if (/^~[\\/]/.test(path)) path = home + path.slice(1)
     else if (!/^(\/|[A-Za-z]:[\\/])/.test(path)) path = `${await $.session.cwd()}/${path}`
     path = slashed(path)
-    if (!(await $.fs.exists(path))) return { text: `No such file: ${path}` }
+    if (!(await $.fs.exists(path))) return { text: `No such file: ${path}`, isTextDisplayOnly: true }
+    // The pane that opens says it all: no line in the chat.
     await openPreview($, path)
-    return { text: `Preview: ${path}` }
+    return {}
   })
 
   on('ui.render', { component: 'CodeBlock' }, async ($, e, next) => {
