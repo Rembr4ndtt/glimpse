@@ -995,6 +995,9 @@ export function diagram(raw: string, room = 80) {
   const own = isWide ? undefined : chart(source, Math.floor(room / 10) * 10)
   if (own !== undefined) art = own
   else if (!isWide) try {
+    // Drawn while the row is drawn, and its time grows fast with size: 150 edges took near a second, wider than any
+    // screen. Past this it shows as its source.
+    if (source.length > 4096 || (source.match(/--|==|-\.|->/g)?.length ?? 0) > 80) throw new Error('too big to draw')
     // A state diagram allows a comment after a line.
     if (/^stateDiagram/.test(source)) source = source.replace(/[ \t]+%%.*$/gm, '')
     // Its parser reads `A-->B` as one node `A--` and drops B: a space before the arrow, outside any label, keeps them apart.
