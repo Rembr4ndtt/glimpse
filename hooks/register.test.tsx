@@ -1,4 +1,4 @@
-import { expect, test } from 'claude-code/testing'
+import { expect, test, type TestBody } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
 import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
@@ -939,7 +939,7 @@ test('the editor is VISUAL, else EDITOR, else nano, split into words with no she
   expect(editorArgv('', 'hx; rm -rf ~', '/w/a.py', 0)).toEqual(['hx;', 'rm', '-rf', '~', '/w/a.py'])
 })
 
-const textPane = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], search: unknown, runs: { argv: readonly string[]; terminal?: true }[], toasts: string[]) => {
+const textPane = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], search: unknown, runs: { argv: readonly string[]; terminal?: true }[], toasts: string[]) => {
   const store = new Map<string, { value: unknown; version: number }>([
     ['preview', { value: { shape: 'preview-1', value: { tabs: ['/w/app.py'], active: 0, showPath: false } }, version: 1 }],
     ['search', { value: search, version: 1 }],
@@ -958,10 +958,11 @@ const textPane = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parame
   on('ui.toast', (_, e) => { toasts.push((e as { text: string }).text); return { value: undefined } as never })
   on('ui.scroll', () => ({ value: {} }) as never)
   on('ui.focus', () => ({ value: {} }) as never)
-  on('process.run', (_, e) => {
+  on('process.run', (_, e, next) => {
     const { argv, init } = e as unknown as { argv: string[]; init?: { terminal?: true } }
     runs.push({ argv, terminal: init?.terminal })
-    if (init?.terminal) throw new Error('another program holds the terminal')
+    // Refused, as when another program holds the terminal: the kit's bottom hook rejects the call.
+    if (init?.terminal) return next(e)
     return { value: { exitCode: 0, stdout: argv[0] === 'printenv' && argv[1] === 'EDITOR' ? 'vim\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
   })
   return { store, pane: await $.ui.mount({
@@ -998,6 +999,6 @@ test('e hands the file to the editor at the match, and says why and what else to
   const { pane } = await textPane($, on, { path: '/w/app.py', query: 'again', at: 0, isOpen: false, jump: 1 }, runs, toasts)
   await pane.press({ key: 'edit' })
   expect(runs.find(r => r.terminal)?.argv).toEqual(['vim', '+3', '/w/app.py'])
-  expect(toasts.join()).toMatch(/another program holds the terminal.*o opens it/)
+  expect(toasts.join()).toMatch(/^Could not open vim here: .+\. o opens it in its app\.$/)
   await pane.unmount()
 })
