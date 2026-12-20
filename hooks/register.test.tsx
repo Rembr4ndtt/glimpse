@@ -479,6 +479,27 @@ test('on Linux a picture is drawn once ffmpeg was found, and drawing starts no s
   expect(ran.filter(c => c.includes('-version'))).toEqual([])
 })
 
+test('an audio waveform is raised to fill its height, however quiet the file', async ($, on) => {
+  const waves: string[] = []
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    const line = e.argv.join(' ')
+    if (line.includes('showwavespic')) waves.push(e.argv[e.argv.indexOf('-filter_complex') + 1]!)
+    const stderr = line.includes('volumedetect') ? '[Parsed_volumedetect_0 @ 0x1] max_volume: -52.0 dB' : ''
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/glimpse-x7Kq' : 'width=1200\nheight=160', stderr, isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const ui = await $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'wav', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: '![Beep](/a/beep.wav)', isFirstOfReply: true },
+  } as never)
+  await ui.unmount()
+  expect(waves[0]).toMatch(/^volume=52(\.0)?dB,showwavespic=/)
+})
+
 test('a picture that may be see-through is never taken for an opaque one', () => {
   for (const name of ['rgb24', 'gray', 'gray16be', 'yuvj420p', 'yuv444p', 'bgr24']) expect(hasNoAlpha(name)).toBe(true)
   for (const name of ['rgba', 'bgra', 'rgba64be', 'ya8', 'yuva420p', 'gbrap', 'pal8', '']) expect(hasNoAlpha(name)).toBe(false)
