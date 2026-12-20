@@ -2229,10 +2229,12 @@ function track(id: string, at?: { first: number; last: number } | null) {
 
   // The preview's scrolls: each tab's place is kept, and a tab drawn anew is moved back to its own.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
-    // Over a zoomed picture taller than the pane, the wheel moves the picture in its window instead.
+    // Over a zoomed picture taller than the pane, the wheel moves the picture in its window instead, at least three rows a
+    // tick as the transcript moves: one row a tick was too little to see.
     const { view } = zoomView
     if (zoomView.isZoomable && view && reach(view, zoomView.at.z).y && e.by) {
-      void update($, zoomAt, at => shownZoom(view, { ...at, y: (at.y ?? 0) + e.by }))
+      const by = Math.sign(e.by) * Math.max(3, Math.abs(e.by))
+      void update($, zoomAt, at => shownZoom(view, { ...at, y: (at.y ?? 0) + by }))
       return next({ ...e, offset: 0 })
     }
     tabScroll.set(shownTab, e.offset)
