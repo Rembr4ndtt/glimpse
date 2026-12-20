@@ -429,6 +429,29 @@ test('on Linux without rsvg-convert, ffmpeg draws an SVG that states its size; o
   expect(given.filter(c => c[0] !== 'ffmpeg' || !c.includes('-width') || c.includes('/a/box.svg'))).toEqual([])
 })
 
+test('on Linux without rsvg-convert an SVG\'s head is read once per save, not on every drawing', async ($, on) => {
+  let reads = 0
+  on('session.info', () => ({ value: { platform: 'linux' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'mktemp' ? '/tmp/glimpse-x7Kq' : 'width=240\nheight=180', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', (_, e) => {
+    if (e.as === 'bytes') return { value: { base64: '' } } as never
+    reads++
+    return { value: '<svg xmlns="http://www.w3.org/2000/svg" width="460.8pt" height="345.6pt">' } as never
+  })
+  const draw = async () => (await $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'svg', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: '![Chart](/a/sized.svg)', isFirstOfReply: true },
+  } as never)).unmount()
+  await draw()
+  const first = reads
+  await draw()
+  await draw()
+  expect(reads).toBe(first)
+})
+
 test('a picture fills the place it has in its own shape, and lines that wrap are counted', () => {
   const cell = { width: 16, height: 32 }
   expect(inCells({ width: 1600, height: 800 }, { width: 50, height: 40 }, cell)).toEqual({ width: 50, height: 13 })
