@@ -917,7 +917,7 @@ test('search finds a keyword in any case, counts it, and steps through it both w
   expect(textRows('xxhello', 4, 'hello', 0).rows.map(r => r.parts)).toEqual([[{ text: 'xx' }, { text: 'he', hit: 0 }], [{ text: 'llo', hit: 0 }]])
 })
 
-test('Enter in the search field jumps to the first match, again to the next; an empty one ends the search', () => {
+test('Enter in the search field jumps to the first match, again to the next; with no keyword it leaves the search', () => {
   const s = { path: '/w/a.py', query: '', at: 0, isOpen: true, jump: 0 }
   const found = submitted(s, '/w/a.py', 'foo')
   expect(found).toEqual({ path: '/w/a.py', query: 'foo', at: 0, isOpen: true, jump: 1 })
@@ -925,7 +925,10 @@ test('Enter in the search field jumps to the first match, again to the next; an 
   expect(submitted({ ...found, at: 4 }, '/w/a.py', 'bar')).toMatchObject({ query: 'bar', at: 0 })
   // Another file's search starts over.
   expect(submitted({ ...found, at: 4 }, '/w/b.py', 'foo')).toMatchObject({ path: '/w/b.py', at: 0 })
-  expect(submitted(found, '/w/a.py', '')).toMatchObject({ query: '', isOpen: false })
+  // The field empties itself on Enter: Enter again in it goes on to the next match.
+  expect(submitted(found, '/w/a.py', '')).toMatchObject({ query: 'foo', at: 1, isOpen: true })
+  expect(submitted(s, '/w/a.py', '')).toMatchObject({ query: '', isOpen: false })
+  expect(submitted(found, '/w/b.py', '')).toMatchObject({ path: '/w/b.py', query: '', isOpen: false })
 })
 
 test('the editor is VISUAL, else EDITOR, else nano, split into words with no shell, at the line where it can be', () => {
