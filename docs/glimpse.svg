@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="256" height="256" viewBox="0 0 256 256" role="img" aria-labelledby="title">
+  <title id="title">Glimpse</title>
+  <defs>
+    <clipPath id="opening">
+      <path d="M24 136 70 96Q96 75 128 75T186 96L232 136 197 172Q165 202 128 202T59 172Z"/>
+    </clipPath>
+  </defs>
+  <path fill="#233d37" d="M8 136 62 77Q91 43 128 43T194 77L248 136 207 183Q171 220 128 220T49 183Z"/>
+  <path fill="#52755b" d="M8 136 62 77Q91 43 128 43T194 77L248 136 231 135 182 91Q157 67 128 67T74 91L25 135Z"/>
+  <g clip-path="url(#opening)">
+    <path fill="#152c28" d="M0 0h256v256H0z"/>
+    <circle cx="128" cy="136" r="76" fill="#d99a40"/>
+    <path fill="#f5ce72" d="M128 76Q167 76 185 113L167 128 184 167Q163 190 128 190T72 167L89 128 71 113Q89 76 128 76Z"/>
+    <path fill="#152c28" d="m128 76 18 42-8 23-10 49-10-49-8-23Z"/>
+    <path fill="#fff0b9" d="m78 114 22-23 10-1-17 19-12 9Zm100 0-22-23-10-1 17 19 12 9Z"/>
+  </g>
+  <path fill="#79a57d" d="m38 153 27 18 39 32c-28-4-47-17-66-36Zm180 0-27 18-39 32c28-4 47-17 66-36Z"/>
+</svg>
