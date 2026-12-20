@@ -1263,6 +1263,13 @@ test('a text file is laid out as numbered rows, wrapped to the pane, tabs as spa
   expect(long.rows.length).toBeLessThan(50_000)
 })
 
+test('a long line wraps at a space where it has one, and mid-word only where it has none', () => {
+  expect(textRows('hello world foo', 8, '', 0).rows.map(rowText)).toEqual(['hello ', 'world ', 'foo'])
+  expect(textRows('a verylongword b', 6, '', 0).rows.map(rowText)).toEqual(['a ', 'verylo', 'ngword', ' b'])
+  // A match split by the wrap is still marked on both rows.
+  expect(textRows('see hello there', 7, 'hello', 0).rows.map(r => r.parts)).toEqual([[{ text: 'see ' }], [{ text: 'hello', hit: 0 }, { text: ' ' }], [{ text: 'there' }]])
+})
+
 test('search finds a keyword in any case, counts it, and steps through it both ways, wrapping around', () => {
   const text = 'Hello\nnothing\nsay hello, HELLO\n'
   const first = textRows(text, 40, 'hello', 0)
@@ -1307,7 +1314,7 @@ test('the editor is VISUAL, else EDITOR, else nano, split into words with no she
   expect(editorArgv('', 'hx; rm -rf ~', '/w/a.py', 0)).toEqual(['hx;', 'rm', '-rf', '~', '/w/a.py'])
 })
 
-const textPane = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], search: unknown, runs: { argv: readonly string[]; terminal?: true }[], toasts: string[]) => {
+const textPane = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], search: unknown, runs: { argv: readonly string[]; terminal?: true }[], toasts: string[], focused: string[] = []) => {
   const store = new Map<string, { value: unknown; version: number }>([
     ['preview', { value: { shape: 'preview-1', value: { tabs: ['/w/app.py'], active: 0, showPath: false } }, version: 1 }],
     ['search', { value: search, version: 1 }],
@@ -1325,7 +1332,7 @@ const textPane = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1],
   on('fs.read', () => ({ value: 'import os\nprint("Hi")\nprint("hi again")\n' }) as never)
   on('ui.toast', (_, e) => { toasts.push((e as { text: string }).text); return { value: undefined } as never })
   on('ui.scroll', () => ({ value: {} }) as never)
-  on('ui.focus', () => ({ value: {} }) as never)
+  on('ui.focus', (_, e) => { focused.push((e as { key: string }).key); return { value: {} } as never })
   on('process.run', (_, e, next) => {
     const { argv, init } = e as unknown as { argv: string[]; init?: { terminal?: true } }
     runs.push({ argv, terminal: init?.terminal })
@@ -1379,6 +1386,16 @@ test('an open search puts a field in the header, counts the matches and marks th
   expect(await pane.find({ type: 'Box', key: 'search-hit-3' })).toBeDefined()
   await pane.press({ key: 'search-next' })
   expect(store.get('search')?.value).toMatchObject({ at: 2, jump: 4 })
+  await pane.unmount()
+})
+
+test('Enter in the search field hands the keys to the next-match button, so n and N step and Enter goes on', async ($, on) => {
+  const focused: string[] = []
+  const { pane, store } = await textPane($, on, { path: '/w/app.py', query: '', at: 0, isOpen: true, jump: 0 }, [], [], focused)
+  await pane.input({ key: 'find-0', text: 'hi', kind: 'submit' })
+  for (let i = 0; i < 100; i++) await Promise.resolve()
+  expect(store.get('search')?.value).toMatchObject({ query: 'hi', at: 0, isOpen: true })
+  expect(focused.at(-1)).toBe('search-next')
   await pane.unmount()
 })
 
