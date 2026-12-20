@@ -143,7 +143,7 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `p` | Show or hide the path |
 | `Shift+C` | Copy the picture itself (macOS, Linux) |
 | `space` | Play or stop audio (macOS, Linux) |
-| `o` | Open the file in its own app |
+| `o` | Open the file in its own app; a program (an app, a script, an executable) is shown in Finder on macOS instead of started, and not opened on Linux |
 | `[` `]` | Previous and next PDF page |
 | `1` to `9` | Switch tabs |
 | `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits; `[−]` and `[+]` beside its size do the same with the mouse |

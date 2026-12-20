@@ -2187,6 +2187,11 @@ function track(id: string, at?: { first: number; last: number } | null) {
 
   // The preview's scrolls: each tab's place is kept, and a tab drawn anew is moved back to its own.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    // Over a zoomed picture taller than the pane, the wheel moves the picture in its window instead.
+    if (restoreTo === undefined && zoomView.isZoomable && zoomView.tallMax && e.by) {
+      void update($, zoomAt, at => ({ ...at, y: Math.max(0, Math.min(zoomView.tallMax, (at.y ?? 0) + e.by)) }))
+      return next({ ...e, offset: 0 })
+    }
     const offset = restoreTo ?? e.offset
     restoreTo = undefined
     tabScroll.set(shownTab, offset)
