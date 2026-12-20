@@ -329,7 +329,7 @@ test('a picture passing by in a scroll keeps its place, without being converted'
   await ui.unmount()
 })
 
-test('an SVG is drawn as a picture as large as its place, whatever size it says, and in the preview', async ($, on) => {
+test('an SVG is drawn at the size it says, a small one raised as a small picture is, and fills the preview', async ($, on) => {
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
     ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/logo.svg'], active: 0, showPath: false } }, version: 1 } }
@@ -349,7 +349,8 @@ test('an SVG is drawn as a picture as large as its place, whatever size it says,
       plugin: 'glimpse', component: 'AssistantMessage', requestId: `s${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
       props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
     } as never)
-    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 80, rows: 19 })
+    // 40 × 20 CSS pixels: raised to the 40 columns a small picture gets.
+    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 40, rows: 9 })
     await ui.unmount()
   }
   const pane = await $.ui.mount({
