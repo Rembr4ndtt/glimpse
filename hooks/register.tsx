@@ -206,6 +206,7 @@ function platform($: EngineInterface) {
 }
 const isMac = async ($: EngineInterface) => (await platform($)) === 'macos'
 // macOS reads pictures with the sips it ships; Linux does all of it with ffmpeg, so without ffmpeg files are links there.
+// Video and audio need ffmpeg everywhere: without it they are links on macOS too.
 // Looked up once, when the session starts: a program started while something is drawn is stopped when that drawing is done.
 // Reading the answer makes whatever was drawn before it came draw again.
 const hasFfmpeg = atom({ plugin: 'glimpse', key: 'hasFfmpeg' } as const, false)
@@ -226,11 +227,13 @@ export const statesSize = (svg: string) => {
   const tag = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? ''
   return ['width', 'height'].every(name => new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*[\\d.]+\\s*(px|pt|pc|in|cm|mm)?\\s*\\1`).test(tag))
 }
+const isPlayed = (path: string) => VIDEO.test(path) || AUDIO.test(path)
 // Whether the picture, video or audio file at `path` is drawn here.
-const draws = async ($: EngineInterface, path: string) => (await hasDrawing($)) && (!SVG.test(path) || (await drawsSvg($, path)))
+const draws = async ($: EngineInterface, path: string) =>
+  (await hasDrawing($)) && (!SVG.test(path) || (await drawsSvg($, path))) && (!isPlayed(path) || (await read($, hasFfmpeg)))
 let isSearched = false
 async function findFfmpeg($: EngineInterface) {
-  if (isSearched || (await platform($)) !== 'linux') return
+  if (isSearched || (await platform($)) === 'windows' || (await platform($)) === 'wsl') return
   const runs = (argv: string[]) => $.process.run(argv).then(r => r.exitCode === 0, () => false)
   const [ffmpeg, ffprobe, rsvg] = await Promise.all([runs(['ffmpeg', '-version']), runs(['ffprobe', '-version']), runs(['rsvg-convert', '--version'])])
   await update($, hasFfmpeg, () => ffmpeg && ffprobe)
@@ -1415,10 +1418,11 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   const all = blocks(e.props.text, C === PALETTES.theme)
   const svgs = hasPictures ? all.flatMap(p => (p.kind === 'image' && SVG.test(p.path) ? [p.path] : [])) : []
   const drawnSvgs = new Set(await Promise.all(svgs.map(async f => ((await drawsSvg($, f)) ? f : ''))))
+  const plays = hasPictures && all.some(p => p.kind === 'image' && isPlayed(p.path)) && (await read($, hasFfmpeg))
   // A picture Claude Code drew under its Read row in this reply's turn is a link here, not drawn a second time.
   const shownAbove = drawsThumbnails(own, !!e.viewport?.isFullscreen, READ_SINCE) && PICTURES.test(e.props.text) ? await drawnAbove($, e.props.text) : []
   const parts = all.map(p =>
-    p.kind === 'image' && (!(hasPictures && (!SVG.test(p.path) || drawnSvgs.has(p.path))) || shownAbove.includes(p.path)) ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](${fileHref(p.path)})` } : p)
+    p.kind === 'image' && (!(hasPictures && (!SVG.test(p.path) || drawnSvgs.has(p.path)) && (!isPlayed(p.path) || plays)) || shownAbove.includes(p.path)) ? { kind: 'markdown' as const, text: `[${p.alt || p.path.split('/').pop()}](${fileHref(p.path)})` } : p)
   if (parts.every(p => p.kind === 'markdown' && !hasLocal(p.text))) return undefined
   const ui = $.ui.resolve(e)
   const { Box, Text, Markdown, Button, Image } = ui
@@ -1585,12 +1589,13 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
 
 // What Claude is told, so a file it wants seen can be seen: without it, it leaves a bare path. Where no picture is drawn,
 // every file is a link.
-export const showing = (hasPictures: boolean) => `# Showing files
+// Video and audio are drawn only with ffmpeg.
+export const showing = (hasPictures: boolean, hasMedia = hasPictures) => `# Showing files
 
 The person reads your replies in a terminal that opens local files. A file you read is shown only to you. So when you made a file for them, or they asked to see one, put it in the reply${hasPictures ? `:
 
-- Picture, video or audio: ![description](/full/path) on a line of its own. It is drawn in place.
-- PDF, Markdown and any other file: [name](/full/path). One click opens it beside the chat.` : ' as [name](/full/path). One click opens it beside the chat.'}
+- ${hasMedia ? 'Picture, video or audio' : 'Picture'}: ![description](/full/path) on a line of its own. It is drawn in place.
+- ${hasMedia ? 'PDF' : 'Video, audio, PDF'}, Markdown and any other file: [name](/full/path). One click opens it beside the chat.` : ' as [name](/full/path). One click opens it beside the chat.'}
 
 Use the absolute path, with a space written as %20. This is only for files they want to look at. In an answer about files, such as what a folder holds, write plain names${hasPictures ? ' and draw nothing' : ''}.`
 // Under Remote Control, one line when it turns on and one when it turns off: a session note is fixed at its first render,
@@ -1622,7 +1627,7 @@ export const register: Register = (on, options) => {
       if (!e.surfaces.includes('terminal')) return { sections }
       // The note is fixed at its first render, so it waits for the ffmpeg answer. Remote Control is told per message (REMOTE_ON).
       await findFfmpeg($).catch(() => undefined)
-      return { sections: [...sections, { id: 'glimpse:showing-files', text: showing(await hasDrawing($)), scope: 'session' as const }] }
+      return { sections: [...sections, { id: 'glimpse:showing-files', text: showing(await hasDrawing($), await read($, hasFfmpeg)), scope: 'session' as const }] }
     })
   }
   on('prompt.edit', async ($, e, next) => {
@@ -2027,7 +2032,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'space' }, async ($, e, next) => {
     const p = await read($, preview)
     const path = p.tabs[p.active]
-    if (!path || !AUDIO.test(path) || !(await hasDrawing($))) return next(e)
+    if (!path || !AUDIO.test(path) || !(await draws($, path))) return next(e)
     void toggleAudio($, path)
     return {}
   })
