@@ -958,6 +958,8 @@ test('a zoomed picture in the preview is drawn larger, says how much, and its [â
   expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 116 })
   expect((await pane.find({ type: 'Text', text: /200%/ }))?.text).toContain('200%')
   expect((await pane.find({ type: 'Text', text: /\+\/-/ }))).toBeDefined()
+  // Larger than the pane, the hint row says how to move it.
+  expect(await pane.find({ type: 'Text', text: 'h j k l / wheel' })).toBeDefined()
   await pane.press({ key: 'zoom-in' })
   expect((store.get('zoom')?.value as Zoomed).z).toBe(3)
   await pane.press({ key: 'zoom-out' })
@@ -967,6 +969,7 @@ test('a zoomed picture in the preview is drawn larger, says how much, and its [â
   store.set('zoom', { value: { z: 1, x: 0 }, version: 9 })
   pane = await mount()
   expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
+  expect(await pane.find({ type: 'Text', text: 'h j k l / wheel' })).toBeUndefined()
   await pane.unmount()
 })
 
