@@ -691,7 +691,8 @@ async function sizeOf($: EngineInterface, path: string) {
 const infos = new Map<string, Promise<string>>()
 
 // One PDF page as a picture, made as any other from the PNG pdftoppm writes, which is deleted at once.
-// -scale-to bounds the page whatever its paper size (a poster, a scan), so a big PDF costs one bounded page.
+// -scale-to bounds the page whatever its paper size (a poster, a scan), so a big PDF costs one bounded page; a zoomed
+// page is made as large as it is drawn, since one made at 2400 and enlarged to 300% showed soft small print.
 const pdfPages = new Map<string, number>()
 async function pdfCount($: EngineInterface, path: string, mtime: number) {
   const id = `${path}@${mtime}`
@@ -725,7 +726,7 @@ async function pdfPage($: EngineInterface, path: string, page: number, mtime: nu
   if (hit) return { picture: await hit, page: at, pages }
   const out = `${await temp($)}/${Date.now()}-${Math.random().toString(36).slice(2)}`
   try {
-    const made = await limited(() => $.process.run(['pdftoppm', '-png', '-scale-to', '2400', '-f', String(at), '-l', String(at), '-singlefile', path, out]))
+    const made = await limited(() => $.process.run(['pdftoppm', '-png', '-scale-to', String(Math.max(2400, box.width, box.height)), '-f', String(at), '-l', String(at), '-singlefile', path, out]))
     if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'pdftoppm could not read the PDF')
     return { picture: await toPng($, `${out}.png`, WHOLE, box, key), page: at, pages }
   } finally {
