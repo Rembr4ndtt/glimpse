@@ -72,7 +72,7 @@ If the file already has an `"env"` block, add the line inside it. Claude Code's 
 
 ### Pictures right in the reply
 
-A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work; an SVG is drawn as large as its place, whatever size it says. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. Pictures that fit stand side by side. Click one to open it beside the chat, where `+` and `-` zoom it. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
+A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work. An SVG is drawn at the size it states (its width and height, else its viewBox), as a picture that size would be; macOS draws it with its own `sips`, Linux with `rsvg-convert` or ffmpeg. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. Pictures that fit stand side by side. Click one to open it beside the chat, where `+` and `-` zoom it. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
 
 Where Claude Code draws its own thumbnails ([see above](#let-glimpse-draw-every-picture)), a picture Claude read earlier in the same answer already shows under the Read row, so the reply holds a link to it instead of a second copy.
 
