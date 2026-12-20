@@ -996,6 +996,26 @@ test('Claude Code\'s thumbnails stay with Draw every picture switched off', { op
   expect(sets).toEqual([])
 })
 
+test('/preview runs at once, even while Claude works, and opens the file without a line in the chat', async ($, on) => {
+  const specs: unknown[] = []
+  const opened: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('state.set', () => ({ value: { isSet: true, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('command.register', (_, e) => { specs.push(e); return { value: undefined } as never })
+  on('fs.exists', () => ({ value: true }) as never)
+  on('ui.open', (_, e) => { opened.push((e as { id: string }).id); return { value: undefined } as never })
+  on('process.run', () => ({ value: { exitCode: 0, stdout: '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  expect(specs).toMatchObject([{ name: 'preview', immediate: true }])
+  const done = await $.command.run({ name: 'preview', args: '/a/notes.md' } as never)
+  expect(opened).toEqual(['preview'])
+  expect(done.text).toBeUndefined()
+})
+
 test('a picture is written only into a temp folder that was made again if it went missing', async ($, on) => {
   const ran: string[][] = []
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
