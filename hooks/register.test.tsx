@@ -457,7 +457,7 @@ test('on Linux temp files go to a new folder only this account can open, whateve
 
 test('a video filmed upright gets an upright place', async ($, on) => {
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
-  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
   on('clock.sleep', () => new Promise(() => {}) as never)
   on('process.run', () => ({ value: { exitCode: 0, stdout: 'width=1920\nheight=1080\nrotation=-90', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
   on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
@@ -509,7 +509,8 @@ test('on a Mac without ffmpeg a video or audio file stays a link, and Claude is 
   }
   const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: [], outputStyle: null, traits: [] })
   expect(told.sections[0]!.text).toContain('![description]')
-  expect(told.sections[0]!.text).not.toMatch(/video|audio/)
+  expect(told.sections[0]!.text).not.toContain('Picture, video or audio')
+  expect(told.sections[0]!.text).toContain('Video, audio, PDF, Markdown and any other file: [name](/full/path)')
 })
 
 test('on Linux Claude hears about pictures even when it is asked before ffmpeg was looked for', async ($, on) => {
@@ -558,6 +559,8 @@ test('a path with parentheses is drawn and linked whole, as Claude Code\'s own M
 })
 
 test('Claude is told how to show a file, last and only where a terminal draws', async ($, on) => {
+  // A Mac with ffmpeg, which draws video and audio.
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' as const }] }))
   const facts = { model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: [], outputStyle: null, traits: [] }
@@ -569,6 +572,8 @@ test('Claude is told how to show a file, last and only where a terminal draws', 
 })
 
 test('the session note stays the terminal one under Remote Control, since a session note is fixed at its first render', async ($, on) => {
+  // A Mac with ffmpeg, which draws video and audio.
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('prompt.compose', () => ({ sections: [] }))
   const told = await $.prompt.compose({ model: 'm', promptModel: 'm', surfaces: ['terminal' as const], tools: ['Read', 'SendUserFile'], outputStyle: null, traits: [] })
