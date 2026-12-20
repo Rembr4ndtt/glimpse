@@ -1,6 +1,6 @@
 import { expect, test, type TestBody } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
+import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, leastFor, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — this time.')
@@ -351,8 +351,8 @@ test('an SVG is drawn at the size it says, a small one raised as a small picture
       plugin: 'glimpse', component: 'AssistantMessage', requestId: `s${isFullscreen}`, surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen },
       props: { text: '![Logo](/a/logo.svg)', isFirstOfReply: true },
     } as never)
-    // 40 × 20 CSS pixels: raised to the 40 columns a small picture gets.
-    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 40, rows: 9 })
+    // 40 × 20 CSS pixels, 80 × 40 on screen: raised 1.5 times, as an SVG is at most.
+    expect((await ui.find({ type: 'Image' }))?.props).toMatchObject({ columns: 8, rows: 2 })
     await ui.unmount()
   }
   const pane = await $.ui.mount({
@@ -385,9 +385,9 @@ test('an SVG is drawn at the size it states, as a picture of that size is: an ic
     await ui.unmount()
     return image
   }
-  // 400 by 200 CSS pixels are 800 by 400 on a Retina screen: 50 columns. The icon is raised as a small picture is.
+  // 400 by 200 CSS pixels are 800 by 400 on a Retina screen: 50 columns. The 100-pixel icon is raised 1.5 times: 19.
   expect(await columns('/a/logo.svg')).toBe(50)
-  expect(await columns('/a/icon.svg')).toBe(40)
+  expect(await columns('/a/icon.svg')).toBe(19)
 })
 
 test('on Linux an SVG is drawn with rsvg-convert, and stays a link where it is missing', async ($, on) => {
@@ -536,6 +536,9 @@ test('a small picture is drawn large enough to read: 40 columns at least in a re
   // Within the place still, and a large one is as before.
   expect(inCells({ width: 40, height: 400 }, { width: 80, height: 40 }, cell, 40)).toEqual({ width: 9, height: 40 })
   expect(inCells({ width: 1600, height: 900 }, { width: 80, height: 40 }, cell, 40)).toEqual(inCells({ width: 1600, height: 900 }, { width: 80, height: 40 }, cell))
+  // At most three times its own size: a 220-pixel screenshot reaches 40 columns, a 100-pixel icon 19.
+  expect(inCells({ width: 220, height: 60 }, { width: 80, height: 40 }, cell, leastFor({ width: 220, height: 60 }, false, cell)).width).toBe(40)
+  expect(inCells({ width: 100, height: 100 }, { width: 80, height: 40 }, cell, leastFor({ width: 100, height: 100 }, false, cell)).width).toBe(19)
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
     ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/tiny.jpg'], active: 0, showPath: false } }, version: 1 } }

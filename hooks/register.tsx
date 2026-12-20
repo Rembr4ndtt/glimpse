@@ -392,8 +392,11 @@ const CELL: Shape = { width: 16, height: 34 }
 // A picture in a reply: at most 80 columns by 40 rows, so a screenshot's text reads. A click opens it in the preview,
 // where it zooms.
 const PLACE: Shape = { width: 80, height: 40 }
-// A smaller picture is drawn at least this wide, within that place.
+// A smaller picture is drawn at least this wide, within that place, but never more than three times its own size (an SVG,
+// already sharp at the size it states and counted in screen pixels, 1.5 times): a tiny screenshot's text reads, and an
+// icon stays an icon.
 const SMALLEST = 40
+export const leastFor = (picture: Shape, isSvg = false, cell = CELL) => Math.min(SMALLEST, ((isSvg ? 1.5 : 3) * picture.width) / cell.width)
 // Converted once, as large as that place: the terminal scales it down well enough to a narrower one.
 const INLINE: Shape = { width: PLACE.width * CELL.width, height: PLACE.height * CELL.height }
 // The columns and rows a picture takes in a place of at most `max` cells: its shape kept, and never larger than it is,
@@ -1644,7 +1647,7 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
         </Box>
       )
     }
-    const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) }, CELL, SMALLEST)
+    const { width: columns, height: rows } = inCells(picture, { width: Math.min(PLACE.width, width - 2), height: Math.min(PLACE.height, tall) }, CELL, leastFor(picture, SVG.test(p.path)))
     // A button starts one column in; the picture lines up with its frame.
     return (
       <Box flexDirection="column" marginRight={1}>
