@@ -3,7 +3,7 @@ import { beside, columnsOf, flat, pieces, spread } from './markdown'
 import { blocks, diagram, nextPicture, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
-  const lead = blocks('**Cover** — kali ini.')
+  const lead = blocks('**Cover** — this time.')
   expect(lead.map(b => b.kind)).toEqual(['para'])
   const out = blocks('Iya, **betul** di `src/a.ts`.\n\n- satu **dua**\n- tiga\n\n```ts\nconst a = 1\n\nconst b = 2\n```\n\n# Judul **x**\n\nbiasa saja')
   expect(out.map(b => b.kind)).toEqual(['para', 'list', 'markdown', 'markdown', 'markdown'])
@@ -1032,7 +1032,7 @@ test('a click on a file link opens the preview only for what it draws; other fil
   await ui.unmount()
 })
 
-test('reply pictures are large enough to read; a click enlarges one to the reply\'s width, its file name opens the preview', async ($, on) => {
+test('reply pictures are large enough to read; a click on a picture or its file name opens the preview', async ($, on) => {
   const store = new Map<string, { value: unknown; version: number }>()
   const opened: string[] = []
   on('session.info', () => ({ value: { platform: 'macos' } as never }))

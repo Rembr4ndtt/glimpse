@@ -31,7 +31,7 @@ const zoomAt = atom({ plugin: 'glimpse', key: 'zoom' } as const, { z: 1, x: 0 })
 const seen = atom({ plugin: 'glimpse', key: 'seen' } as const, 0)
 // Counts replies whose pictures are ready: one that drew their empty places reads it, so it is drawn again with them.
 const loaded = atom({ plugin: 'glimpse', key: 'loaded' } as const, 0)
-// The pictures in the prompt draft, by their [Image #n] token, shown above the prompt as Codex does.
+// The pictures in the prompt draft, by their [Image #n] token, shown as small tiles above the prompt.
 const pasted = atom({ plugin: 'glimpse', key: 'pasted' } as const, [] as Pasted[])
 // The preview's search, for one file at a time.
 const searchAt = atom({ plugin: 'glimpse', key: 'search' } as const, { path: '', query: '', at: 0, isOpen: false, jump: 0 } as Search)
@@ -198,7 +198,7 @@ export function linkable(text: string) {
 const fileHref = (path: string) => `file://${path.startsWith('/') ? '' : '/'}${encodeURI(path).replace(/\(/g, '%28').replace(/\)/g, '%29')}`
 
 // Claude Code draws pictures in kitty, Ghostty and iTerm2, not in Windows Terminal. So on macOS and Linux they are drawn;
-// on Windows and WSL a picture is a link, and its tab offers to open it.
+// on Windows and WSL a picture is a link, and a click on it is Claude Code's own (see `pressable`).
 let os: Promise<string> | undefined
 function platform($: EngineInterface) {
   return (os ??= $.session.info().then(i => i.platform ?? 'macos', () => 'macos'))
@@ -1361,7 +1361,8 @@ async function warm($: EngineInterface) {
 }
 
 // While the person drags the pane's edge, each step would send the picture again and hold the screen up: its place stays
-// empty, and it is fitted once the edge has been still for a moment. (Codex fits on release, which no event tells here.)
+// empty, and it is fitted once the edge has been still for a moment. (Fitting on release would be better, but no event
+// says when the edge is let go.)
 const EDGE_STILL = 250
 let paneSize = ''
 let fittedSize = ''
@@ -1877,7 +1878,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
   // Off the fullscreen layout nothing says what is on screen, and the terminal itself scrolls.
   on('ui.render', { component: 'AssistantMessage', viewport: { isFullscreen: false }, props: { text } }, async ($, e, next) => (e.surface === 'terminal' && (await drawReply($, e))) || next(e))
 
-  // The preview pane: tabs, an info line, the picture, and Codex's keys.
+  // The preview pane: tabs, an info line, the picture or text, and its keys.
   on('ui.render', { component: 'Pane', requestId: PANE }, async ($, e) => {
     isPaneFocused = e.props.isFocused
     const ui = $.ui.resolve(e)
