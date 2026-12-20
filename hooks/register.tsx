@@ -1235,6 +1235,7 @@ function framed($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolv
         <Box borderStyle="round" borderColor={C.frame} paddingX={2} paddingY={1} flexDirection="column">
           {/* Room for the language over tiny code; the engine refuses minWidth on a Box that holds its own drawing. */}
           {language && <Box width={language.length} height={0} />}
+          {art && !isDrawn && <Text dimColor>too wide to draw here; source shown</Text>}
           {isDrawn ? <Text>{art}</Text> : language && !HIGHLIGHTED.has(language.toLowerCase()) ? <Text>{source}</Text> : code}
         </Box>
         {/* A space each side pads the box the pointer highlights, and gives the wide glyph its second cell. */}
