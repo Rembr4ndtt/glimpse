@@ -923,22 +923,54 @@ const keepKeys = ($: EngineInterface, run: () => unknown) => async () => {
 const ZOOMS = [0.5, 0.75, 1, 1.5, 2, 3, 4]
 // The zoom, and how far a larger picture is moved left (columns) and up (rows, 0 when left out).
 type Zoom = { z: number; x: number; y?: number }
-// A zoom key's new zoom: + or = in, - out, 0 fits; h l and the side arrows move a picture wider than the pane, by at most
-// `max` columns, j k and the up and down arrows one taller than it by at most `maxY` rows. undefined: not a zoom key, or
+// What a zoom acts on: the picture's cells fitted to the pane (100%) and the room it shows in.
+export type ZoomView = { fit: Shape; room: Shape }
+const sizeAt = (fit: Shape, z: number) => ({ width: Math.max(1, Math.round(fit.width * z)), height: Math.max(1, Math.round(fit.height * z)) })
+// An Image takes at most 255 cells each way; a larger one refuses the whole pane.
+const topOf = (fit: Shape) => ZOOMS.filter(z => z <= 1 || (sizeAt(fit, z).width <= 255 && sizeAt(fit, z).height <= 255)).at(-1)!
+const within = (n: number, max: number) => Math.max(0, Math.min(max, Math.round(n)))
+// How far a picture zoomed to z moves: columns left, rows up.
+const reach = (v: ZoomView, z: number) => {
+  const size = sizeAt(v.fit, z)
+  return { x: Math.max(0, size.width - v.room.width), y: Math.max(0, size.height - v.room.height) }
+}
+// The zoom as drawn: no larger than a picture can be, moved no further than it reaches.
+export function shownZoom(v: ZoomView, at: Zoom): Required<Zoom> {
+  const z = Math.min(at.z, topOf(v.fit))
+  const r = reach(v, z)
+  return { z, x: within(at.x, r.x), y: within(at.y ?? 0, r.y) }
+}
+// Zoomed to z, with the picture's point under the window's cell `point` (its middle when left out) in the middle.
+function zoomTo(v: ZoomView, at: Zoom, to: number, point?: { x: number; y: number }): Required<Zoom> {
+  const now = shownZoom(v, at)
+  const z = Math.min(to, topOf(v.fit))
+  const size = sizeAt(v.fit, now.z)
+  const next = sizeAt(v.fit, z)
+  // A picture narrower than its window stands in its middle; the window is as tall as the picture or the room.
+  const x = (point?.x ?? v.room.width / 2) + (reach(v, now.z).x ? now.x : -Math.floor((v.room.width - size.width) / 2))
+  const y = (point?.y ?? Math.min(v.room.height, size.height) / 2) + now.y
+  const fx = Math.max(0, Math.min(1, x / size.width))
+  const fy = Math.max(0, Math.min(1, y / size.height))
+  return shownZoom(v, { z, x: fx * next.width - v.room.width / 2, y: fy * next.height - Math.min(v.room.height, next.height) / 2 })
+}
+const stepIn = (z: number) => ZOOMS[Math.min(ZOOMS.length - 1, Math.max(0, ZOOMS.indexOf(z)) + 1)]!
+// A zoom key's new zoom: + or = in, - out, keeping the middle of the view in the middle; 0 fits; h l and the side arrows
+// move a picture wider than the pane, j k and the up and down arrows one taller than it. undefined: not a zoom key, or
 // nothing to move.
-export function zoomed(key: string, at: Zoom, max: number, maxY = 0): Zoom | undefined {
-  const step = Math.max(0, ZOOMS.indexOf(at.z))
-  if (key === '+' || key === '=') return { ...at, z: ZOOMS[Math.min(ZOOMS.length - 1, step + 1)]! }
-  if (key === '-') return { ...at, z: ZOOMS[Math.max(0, step - 1)]! }
-  if (key === '0') return { z: 1, x: 0 }
-  if (max && (key === 'h' || key === 'left')) return { ...at, x: Math.max(0, at.x - 4) }
-  if (max && (key === 'l' || key === 'right')) return { ...at, x: Math.min(max, at.x + 4) }
-  if (maxY && (key === 'k' || key === 'up')) return { ...at, y: Math.max(0, (at.y ?? 0) - 2) }
-  if (maxY && (key === 'j' || key === 'down')) return { ...at, y: Math.min(maxY, (at.y ?? 0) + 2) }
+export function zoomed(key: string, at: Zoom, v: ZoomView): Zoom | undefined {
+  const now = shownZoom(v, at)
+  const r = reach(v, now.z)
+  if (key === '+' || key === '=') return zoomTo(v, now, stepIn(now.z))
+  if (key === '-') return zoomTo(v, now, ZOOMS[Math.max(0, ZOOMS.indexOf(now.z) - 1)]!)
+  if (key === '0') return { z: 1, x: 0, y: 0 }
+  if (r.x && (key === 'h' || key === 'left')) return { ...now, x: Math.max(0, now.x - 4) }
+  if (r.x && (key === 'l' || key === 'right')) return { ...now, x: Math.min(r.x, now.x + 4) }
+  if (r.y && (key === 'k' || key === 'up')) return { ...now, y: Math.max(0, now.y - 2) }
+  if (r.y && (key === 'j' || key === 'down')) return { ...now, y: Math.min(r.y, now.y + 2) }
   return undefined
 }
-// What the preview drew last, for its keys: whether its picture zooms, and how far it moves sideways and up.
-let zoomView = { isZoomable: false, panMax: 0, tallMax: 0 }
+// What the preview drew last, for its keys: whether its picture zooms, what it zooms in, and its zoom as drawn.
+let zoomView: { isZoomable: boolean; view?: ZoomView; at: Zoom } = { isZoomable: false, at: { z: 1, x: 0 } }
 // The keys the preview names. One it has no use for here (← on a picture with no room to move, [ on a one-page PDF) is still
 // taken: passed on, ← on an empty prompt opened Claude Code's background agents view. A drawn Button answers its own key.
 const PANE_KEYS = new Set([...'hjkl+=-0[]/necpo123456789', 'left', 'right', 'space'])
@@ -1971,7 +2003,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
     const columns = Math.max(10, e.props.bodyColumns - 2)
     const isPicture = PICTURE.test(path)
     const isZoomable = canShow && isPicture
-    const zoom: Zoom = isZoomable ? await read($, zoomAt) : { z: 1, x: 0 }
+    const stored: Zoom = isZoomable ? await read($, zoomAt) : { z: 1, x: 0 }
     const named = (key: string, what: string) => <Text><Text color="permission">{key}</Text><Text dimColor>: {what}</Text></Text>
     // As wide as the words it stands in for, so nothing moves.
     const done = await read($, copied)
@@ -2044,7 +2076,9 @@ function track(id: string, at?: { first: number; last: number } | null) {
     const picture = isDragged && isDirect ? held!.picture : isPdf ? pdf?.picture : canShow && !isDragged ? await ask($, { kind: 'png', path, budget: WHOLE, box }).catch(() => undefined) : undefined
     // Fitted, it fills the pane, a small picture raised too.
     const fitted = picture && inCells(picture, room, cell, room.width)
-    const cells = fitted && { width: Math.max(1, Math.round(fitted.width * zoom.z)), height: Math.max(1, Math.round(fitted.height * zoom.z)) }
+    const view = fitted ? { fit: fitted, room } : undefined
+    const zoom = view ? shownZoom(view, stored) : { z: 1, x: 0, y: 0 }
+    const cells = fitted && sizeAt(fitted, zoom.z)
     // Larger, it is drawn from a picture converted at that size once it is ready; until then the fitted one, scaled.
     const zoomBox = { width: Math.round(box.width * zoom.z), height: Math.round(box.height * zoom.z) }
     const sharp = zoom.z > 1 && picture && !isDragged ? finished.get(keyOf(path, WHOLE, zoomBox)) : undefined
@@ -2054,10 +2088,10 @@ function track(id: string, at?: { first: number; last: number } | null) {
     }
     const panMax = cells ? Math.max(0, cells.width - room.width) : 0
     const tallMax = cells ? Math.max(0, cells.height - room.height) : 0
-    zoomView = { isZoomable, panMax, tallMax }
+    zoomView = { isZoomable, view, at: zoom }
     // A picture narrower than its window stands in its middle.
-    const shift = panMax ? -Math.min(zoom.x, panMax) : cells ? Math.floor((room.width - cells.width) / 2) : 0
-    const setZoom = (key: string) => update($, zoomAt, at => zoomed(key, at, panMax, tallMax) ?? at)
+    const shift = panMax ? -zoom.x : cells ? Math.floor((room.width - cells.width) / 2) : 0
+    const setZoom = (key: string) => update($, zoomAt, at => (view && zoomed(key, at, view)) || at)
     const size = isDragged ? held!.size : isPdf ? (pdf ? `page ${pdf.page} / ${pdf.pages}` : '') : canShow ? await once(infos, $, `${path}@${mtime}`, () => ask($, { kind: 'size', path })).catch(() => { infos.delete(`${path}@${mtime}`); return '' }) : ''
     if (picture) held = { path, size, picture }
     const mdText = isMd && !isSearching ? fileText : undefined
@@ -2134,7 +2168,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
               // Larger than the pane: a window the pane's size over it, moved by h j k l. The pane itself never scrolls it:
               // scrolled, the picture was drawn over the tabs and the zoom line.
               <Box key="zoom-window" width={room.width} height={Math.min(room.height, cells.height)} overflow="hidden">
-                <Box key="zoom-picture" marginLeft={shift} marginTop={-Math.min(zoom.y ?? 0, tallMax)} flexShrink={0} width={cells.width} height={cells.height}>
+                <Box key="zoom-picture" marginLeft={shift} marginTop={-zoom.y} flexShrink={0} width={cells.width} height={cells.height}>
                   <Image source={sourceOf(sharp ?? picture)} columns={cells.width} rows={cells.height} alt={path} />
                 </Box>
               </Box>
@@ -2162,9 +2196,9 @@ function track(id: string, at?: { first: number; last: number } | null) {
 
   // Zoom keys, and h j k l and the arrows over a zoomed picture larger than the pane.
   on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
-    if (e.ctrl || e.meta || !zoomView.isZoomable) return next(e)
-    if (!zoomed(e.key, { z: 1, x: 0 }, zoomView.panMax, zoomView.tallMax)) return next(e)
-    void update($, zoomAt, at => zoomed(e.key, at, zoomView.panMax, zoomView.tallMax) ?? at)
+    const { view } = zoomView
+    if (e.ctrl || e.meta || !zoomView.isZoomable || !view || !zoomed(e.key, zoomView.at, view)) return next(e)
+    void update($, zoomAt, at => zoomed(e.key, at, view) ?? at)
     return {}
   })
 
@@ -2194,8 +2228,9 @@ function track(id: string, at?: { first: number; last: number } | null) {
   // The preview's scrolls: each tab's place is kept, and a tab drawn anew is moved back to its own.
   on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
     // Over a zoomed picture taller than the pane, the wheel moves the picture in its window instead.
-    if (zoomView.isZoomable && zoomView.tallMax && e.by) {
-      void update($, zoomAt, at => ({ ...at, y: Math.max(0, Math.min(zoomView.tallMax, (at.y ?? 0) + e.by)) }))
+    const { view } = zoomView
+    if (zoomView.isZoomable && view && reach(view, zoomView.at.z).y && e.by) {
+      void update($, zoomAt, at => shownZoom(view, { ...at, y: (at.y ?? 0) + e.by }))
       return next({ ...e, offset: 0 })
     }
     tabScroll.set(shownTab, e.offset)
