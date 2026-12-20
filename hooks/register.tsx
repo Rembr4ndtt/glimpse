@@ -232,10 +232,22 @@ async function drawsSvg($: EngineInterface, path: string) {
   }
   return sized
 }
+// An SVG tag's width or height in CSS pixels, where it gives one in absolute units, not in % or em.
+const PER_UNIT: Record<string, number> = { px: 1, pt: 4 / 3, pc: 16, in: 96, cm: 96 / 2.54, mm: 96 / 25.4 }
+const svgLength = (tag: string, name: string) => {
+  const m = new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*([\\d.]+)\\s*(px|pt|pc|in|cm|mm)?\\s*\\1`).exec(tag)
+  return m ? Number(m[2]) * PER_UNIT[m[3] ?? 'px']! : undefined
+}
+const svgTag = (svg: string) => /<svg\b[^>]*>/i.exec(svg)?.[0] ?? ''
 // Whether an SVG's own tag gives its width and height in absolute units, not in % or em, nor only as a viewBox.
-export const statesSize = (svg: string) => {
-  const tag = /<svg\b[^>]*>/i.exec(svg)?.[0] ?? ''
-  return ['width', 'height'].every(name => new RegExp(`\\s${name}\\s*=\\s*(["'])\\s*[\\d.]+\\s*(px|pt|pc|in|cm|mm)?\\s*\\1`).test(tag))
+export const statesSize = (svg: string) => !!svgLength(svgTag(svg), 'width') && !!svgLength(svgTag(svg), 'height')
+// The size an SVG says it is drawn at, in CSS pixels: its width and height, else its viewBox's.
+export function svgShape(svg: string): Shape | undefined {
+  const tag = svgTag(svg)
+  const width = svgLength(tag, 'width'), height = svgLength(tag, 'height')
+  if (width && height) return { width, height }
+  const box = /\sviewBox\s*=\s*(["'])\s*[-\d.]+[\s,]+[-\d.]+[\s,]+([\d.]+)[\s,]+([\d.]+)\s*\1/i.exec(tag)
+  return box && Number(box[2]) && Number(box[3]) ? { width: Number(box[2]), height: Number(box[3]) } : undefined
 }
 const isPlayed = (path: string) => VIDEO.test(path) || AUDIO.test(path)
 // Whether the picture, video or audio file at `path` is drawn here.
@@ -433,14 +445,9 @@ async function sizes($: EngineInterface, files: string[]): Promise<(Shape | unde
   const { stdout } = await $.process.run(['sips', '-g', 'pixelWidth', '-g', 'pixelHeight', ...files])
   return [...stdout.matchAll(/^\/.*\n +pixelWidth: (\S+)\n +pixelHeight: (\S+)/gm)].map((m, at) => (Number(m[1]) && Number(m[2]) ? asDrawn(files[at]!, { width: Number(m[1]), height: Number(m[2]) }) : undefined))
 }
-// An SVG has no pixels of its own, whatever size it says: it counts as drawn with its long side 2400, as a PDF page is,
-// and is drawn from the SVG itself at the size its place needs.
-const VECTOR = 2400
-const asDrawn = (path: string, s: Shape): Shape => {
-  if (!SVG.test(path)) return s
-  const scale = VECTOR / Math.max(s.width, s.height)
-  return { width: Math.max(1, Math.round(s.width * scale)), height: Math.max(1, Math.round(s.height * scale)) }
-}
+// An SVG is as large as it says, in CSS pixels, which are two of the screen's on a Retina screen, as a screenshot's are; it
+// is drawn from the SVG itself, sharp at the size its place needs. Drawn as large as its place, a 100 × 100 icon filled it.
+const asDrawn = (path: string, s: Shape): Shape => (SVG.test(path) ? { width: Math.max(1, Math.round(s.width * 2)), height: Math.max(1, Math.round(s.height * 2)) } : s)
 // The pixels of a picture's or a video's frame. A phone's photo is stored on its side and says how to turn it.
 async function pixels($: EngineInterface, file: string): Promise<Shape | undefined> {
   if (await isMac($)) {
@@ -450,15 +457,9 @@ async function pixels($: EngineInterface, file: string): Promise<Shape | undefin
   }
   if (!SVG.test(file)) return byName($, file, name => probed($, name))
   if (!(await drawsSvg($, file))) return undefined
-  // Neither rsvg-convert nor ffmpeg tells an SVG's shape right: a small drawing of it does.
-  const png = `${await temp($)}/svg-${Date.now()}-${Math.random().toString(36).slice(2)}.png`
-  try {
-    await scaled($, file, 240, png)
-    const shape = await probed($, png)
-    return shape && asDrawn(file, shape)
-  } finally {
-    await $.process.run(['rm', '-f', png])
-  }
+  // Neither rsvg-convert nor ffmpeg tells an SVG's shape right: its own tag does.
+  const shape = svgShape(await $.fs.read(file, { length: 16_384 }).catch(() => ''))
+  return shape && asDrawn(file, shape)
 }
 async function probed($: EngineInterface, file: string): Promise<Shape | undefined> {
   const { stdout } = await $.process.run(['ffprobe', '-v', 'error', '-protocol_whitelist', 'file', '-select_streams', 'v:0', '-show_entries', 'stream=width,height:stream_side_data=rotation:frame_side_data=rotation', '-read_intervals', '%+#1', '-show_frames', '-of', 'default=nw=1', file])
@@ -618,7 +619,8 @@ async function convert($: EngineInterface, path: string, budget: number, box: Sh
       if (wave.exitCode !== 0) throw new Error(wave.stderr.trim() || 'ffmpeg could not read the audio')
     }
     const full = (await pixels($, source)) ?? { width: 1, height: 1 }
-    const fit = Math.min(1, box.width / full.width, box.height / full.height)
+    // An SVG is drawn as large as the box: it may be shown larger than it says.
+    const fit = Math.min(SVG.test(source) ? Infinity : 1, box.width / full.width, box.height / full.height)
     const long = Math.max(1, Math.round(Math.max(full.width, full.height) * fit))
     if (isDirect && box.width > 240) {
       if (fit === 1 && /\.png$/i.test(source)) {
