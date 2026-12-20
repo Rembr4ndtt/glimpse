@@ -108,9 +108,26 @@ const CODE = /(`+)[^`][\s\S]*?\1(?!`)/g
 const hasLocal = (text: string) => LOCAL.test(text.replace(CODE, ''))
 const LOCAL_TARGET = new RegExp(String.raw`(\`+)[^\`][\s\S]*?\1(?!\`)|\]\((${LOCAL_PATH})\)`, 'g')
 
-// A picture needs no blank line around it: a line that holds only one stands apart, unless it is inside a fence.
+// The fence each line is in, numbered from 1, or 0, as CommonMark reads them: ``` or ~~~ (any indent, for a list item's),
+// closed by a run of the same mark at least as long with nothing after it. One never closed runs to the end.
+function fences(lines: string[]) {
+  let open: { mark: string; length: number } | undefined
+  let n = 0
+  return lines.map(line => {
+    const m = /^\s*(`{3,}|~{3,})(.*)$/.exec(line)
+    if (open) {
+      if (m && m[1]![0] === open.mark && m[1]!.length >= open.length && !m[2]!.trim()) open = undefined
+      return n
+    }
+    // Backticks after ``` make it inline code, not a fence.
+    if (!m || (m[1]![0] === '`' && m[2]!.includes('`'))) return 0
+    open = { mark: m[1]![0]!, length: m[1]!.length }
+    return ++n
+  })
+}
+
+// A picture needs no blank line around it: a line that holds only one stands apart.
 function picturesApart(chunk: string) {
-  if (/^\s*(```|~~~)/m.test(chunk)) return [chunk]
   const out: string[] = []
   let wasPicture = true
   for (const line of chunk.split('\n')) {
@@ -127,11 +144,32 @@ function picturesApart(chunk: string) {
 export function blocks(text: string, isPlain = false): Block[] {
   const out: Block[] = []
   const chunks: string[] = []
-  // Keep fenced code whole, even with blank lines inside.
-  for (const part of text.split(/(^```[\s\S]*?^```[^\n]*$)/m)) {
-    if (part.startsWith('```')) chunks.push(part)
-    else chunks.push(...part.split(/\n\s*\n/).flatMap(picturesApart))
+  // Paragraphs end at a blank line outside a fence. A fence is kept whole, blank lines and all, and one at the line's start
+  // stands apart; a paragraph that holds one is never split for its pictures.
+  const lines = text.split('\n')
+  const ids = fences(lines)
+  let part: string[] = []
+  let hasFence = false
+  let alone = 0
+  const end = () => {
+    if (part.length) chunks.push(...(hasFence ? [part.join('\n')] : picturesApart(part.join('\n'))))
+    part = []
+    hasFence = false
   }
+  lines.forEach((line, i) => {
+    const id = ids[i]!
+    if (id && ids[i - 1] !== id && !/^\s/.test(line)) {
+      end()
+      alone = id
+    }
+    if (!id && !line.trim()) end()
+    else {
+      part.push(line)
+      hasFence ||= !!id
+    }
+    if (id && id === alone && ids[i + 1] !== id) end()
+  })
+  end()
   for (const chunk of chunks.map(c => c.replace(/^\n+|\n+$/g, '')).filter(Boolean)) {
     const lines = chunk.split('\n')
     const image = IMAGE_LINE.exec(chunk.trim())
@@ -1371,11 +1409,11 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   // A picture is never taller than the screen, less the prompt below it.
   const tall = Math.max(7, (e.viewport?.rows ?? 40) - 8)
   const fence = (text: string, key: string) => {
-    const m = /^```(\S*)[^\n]*\n?([\s\S]*?)\n?```[^\n]*$/.exec(text)
-    const source = m?.[2] ?? text
+    const m = /^(`{3,})([^`\s]*)[^\n]*\n?([\s\S]*?)\n?\1`*[ \t]*$/.exec(text)
+    const source = m?.[3] ?? text
     const id = `${e.requestId}:${key}`
     // Markdown, not Code: it is the renderer of Claude Code's own replies, so the highlighting is the same.
-    return framed($, ui, e.surface, source, m?.[1] || undefined, key, id, done === id, <Markdown text={text} />, icon, (e.viewport?.columns ?? 80) - 2)
+    return framed($, ui, e.surface, source, m?.[2] || undefined, key, id, done === id, <Markdown text={text} />, icon, (e.viewport?.columns ?? 80) - 2)
   }
   const line = (s: Span[]) => (
     <Text>
