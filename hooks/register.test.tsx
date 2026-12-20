@@ -877,6 +877,35 @@ test('a zoomed picture in the preview is drawn larger, says how much, and its [â
   await pane.unmount()
 })
 
+test('a zoomed picture narrower than the pane is centred, and a taller one moves inside its window, under the header', async ($, on) => {
+  // j k and the up and down arrows move a picture taller than the pane, by at most `maxY` rows.
+  expect(zoomed('j', { z: 2, x: 0 }, 0, 10)).toEqual({ z: 2, x: 0, y: 2 })
+  expect(zoomed('down', { z: 2, x: 0, y: 9 }, 0, 10)).toEqual({ z: 2, x: 0, y: 10 })
+  expect(zoomed('k', { z: 2, x: 0, y: 1 }, 0, 10)).toEqual({ z: 2, x: 0, y: 0 })
+  expect(zoomed('up', { z: 2, x: 0 }, 0, 0)).toBeUndefined()
+  const store = new Map<string, { value: unknown; version: number }>([
+    ['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/phone.jpg'], active: 0, showPath: false } }, version: 1 }],
+    ['zoom', { value: { z: 2, x: 0, y: 4 }, version: 1 }],
+  ])
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 600\npixelHeight: 1600', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const pane = await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  const image = (await pane.find({ type: 'Image' }))!.props as { columns: number; rows: number }
+  const held = (await pane.find({ type: 'Box', key: 'zoom-picture' }))!.props as { marginLeft: number; marginTop: number }
+  const window = (await pane.find({ type: 'Box', key: 'zoom-window' }))!.props as { width: number; height: number }
+  expect(image.columns < window.width && image.rows > window.height).toBe(true)
+  expect(held.marginLeft).toBe(Math.floor((window.width - image.columns) / 2))
+  expect(held.marginTop).toBe(-4)
+  await pane.unmount()
+})
+
 test('with Claude Code\'s thumbnails turned off, its settings file is not read for their flag', async ($, on) => {
   const greps: string[][] = []
   let setting = ''
