@@ -62,7 +62,7 @@ Claude Code 2.1.346 and later can draw its own small thumbnails, in fullscreen G
 
 ### Pictures right in the reply
 
-A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work. An SVG is drawn at the size it states (its width and height, else its viewBox), as a picture that size would be; macOS draws it with its own `sips`, Linux with `rsvg-convert` or ffmpeg. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. A small one is enlarged to about 40 columns, at most three times its own size (an SVG 1.5 times), so its text reads and an icon stays small. Pictures that fit stand side by side. Click one to open it beside the chat, where `+` and `-` zoom it. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
+A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a line of its own. PNG, JPEG, WebP, GIF, HEIC, TIFF, BMP and SVG all work. An SVG is drawn at the size it states (its width and height, else its viewBox), as a picture that size would be; macOS draws it with its own `sips`, Linux with `rsvg-convert` or ffmpeg. A picture is framed and large enough to read the text in a screenshot: up to 80 columns by 40 rows, never taller than the screen. A small one is enlarged to about 40 columns, at most three times its own size (an SVG 1.5 times), so its text reads and an icon stays small. Pictures that fit stand side by side. Click one to open it beside the chat. There a click zooms in where you click, `+` and `-` zoom around the middle of what you see, and a drag moves a zoomed picture, so a corner or a line of text at the bottom is easy to reach. A picture that can't be drawn shows as its link. Video shows a still frame, audio a waveform with a play button. The file name under each is a link: click it to open the file beside the chat.
 
 Where Claude Code draws its own thumbnails ([see above](#glimpse-draws-every-picture)), a picture Claude read earlier in the same answer already shows under the Read row, so the reply holds a link to it instead of a second copy.
 
@@ -148,9 +148,11 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `o` | Open the file in its own app; a program (an app, a script, an executable) is shown in Finder on macOS instead of started, and not opened on Linux |
 | `[` `]` | Previous and next PDF page |
 | `1` to `9` | Switch tabs |
-| `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits; `[−]` and `[+]` beside its size do the same with the mouse |
+| `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits, keeping what is in the middle of the view in the middle; `[−]` and `[+]` beside its size do the same with the mouse. Claude Code draws a picture at most 255 columns wide, so in a wide preview zoom stops sooner, at 300% or 200% |
+| Click on the picture | Zoom in one step, with the point you clicked in the middle |
+| Drag the picture | Move a zoomed picture, both ways |
 | `0` | Fit the picture to the preview again |
-| `h` `l`, `←` `→` | Move a zoomed picture left and right; `j` `k`, the arrows up and down and the wheel move it up and down |
+| `h` `l`, `←` `→` | Move a zoomed picture left and right; `j` `k`, the arrows up and down and the wheel (three rows a tick) move it up and down |
 | `/` | Search a text or Markdown file |
 | `n` `N` | Next and previous match |
 | `e` | Edit the file in `$VISUAL`, else `$EDITOR`, else `nano` (not on Windows) |
