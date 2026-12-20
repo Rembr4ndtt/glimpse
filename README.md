@@ -108,6 +108,8 @@ In these files and in Markdown, `/` searches: type a word and press Enter for th
 
 `e` opens the file in your terminal editor, at the current match where the editor allows it. The preview shows your changes when you quit.
 
+![/preview opens a Python file with line numbers; / finds avg, with its four matches marked and counted, n and N step between them, and e opens nano at the match; the line saved there shows in the preview](docs/search.gif)
+
 ### PDF, page by page
 
 `]` and `[` turn the pages.
