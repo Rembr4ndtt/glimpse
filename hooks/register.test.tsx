@@ -475,6 +475,23 @@ test('what a reply names is never taken for an option, and code is shown as writ
   expect(linkable('```\n[a](/b.md)\n```\n[c](/d.md)')).toBe('```\n[a](/b.md)\n```\n[c](file:///d.md)')
 })
 
+test('a path with parentheses is drawn and linked whole, as Claude Code\'s own Markdown reads it', async ($, on) => {
+  expect(blocks('![shot](/tmp/Shot%20(2).png)', true)).toEqual([{ kind: 'image', alt: 'shot', path: '/tmp/Shot (2).png' }])
+  const linked = linkable('[notes](/tmp/notes%20(1).md) and [a](/tmp/a(b).md)')
+  expect(linked).toBe('[notes](file:///tmp/notes%20%281%29.md) and [a](file:///tmp/a%28b%29.md)')
+  expect(pressable(linked, true)).toEqual(['file:///tmp/notes%20%281%29.md', 'file:///tmp/a%28b%29.md'])
+  expect(toPath('file:///tmp/notes%20%281%29.md')).toBe('/tmp/notes (1).md')
+  // Where pictures are not drawn the picture is a link, its parentheses escaped too.
+  on('session.info', () => ({ value: { platform: 'windows' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  const ui = await $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'w1', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: '![shot](/tmp/Shot%20(2).png)', isFirstOfReply: true },
+  } as never)
+  expect((await ui.find({ type: 'Markdown' }))?.props?.text).toBe('[shot](file:///tmp/Shot%20%282%29.png)')
+  await ui.unmount()
+})
+
 test('Claude is told how to show a file, last and only where a terminal draws', async ($, on) => {
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('prompt.compose', () => ({ sections: [{ id: 'intro', text: 'x', scope: 'shared' as const }] }))
