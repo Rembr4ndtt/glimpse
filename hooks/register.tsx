@@ -1543,6 +1543,15 @@ Use the absolute path, with a space written as %20. This is only for files they 
 export const REMOTE_ON = 'From this message on, Remote Control is on, until a line says otherwise: the person may read this chat in the Claude app or on claude.ai, even a message typed at the terminal. Files on this computer do not open there: a ![](/path) picture or a [name](/path) link to one shows nothing. So send every file they should see, pictures, videos, PDFs, Markdown and any other, with SendUserFile; load it with ToolSearch first if its schema is not loaded. SendUserFile shows the file in the terminal too, so in the reply name a sent file in plain words only: no ![](/path) picture and no [name](/path) link of it, which would show as a broken card there and twice in the terminal. This overrides the Showing files note and any instruction to put pictures in the reply as ![alt](/path). Say nothing about this line.'
 export const REMOTE_OFF = 'From this message on, Remote Control is off: show files as the Showing files note says, not with SendUserFile.'
 let told: boolean | undefined
+// The last of those lines the conversation holds, from the person's side; undefined when it holds none.
+const lastTold = (said: readonly { role: string; text: string }[]) => {
+  for (const m of [...said].reverse()) {
+    const on = m.role === 'user' ? m.text.lastIndexOf(REMOTE_ON) : -1
+    const off = m.role === 'user' ? m.text.lastIndexOf(REMOTE_OFF) : -1
+    if (on >= 0 || off >= 0) return on > off
+  }
+  return undefined
+}
 
 export const register: Register = (on, options) => {
   C = PALETTES[String(options.palette)] ?? PALETTES.theme!
@@ -1579,7 +1588,10 @@ export const register: Register = (on, options) => {
     const from = e.origin.kind
     if (options.tellClaude === false || e.command || (from !== 'composer' && from !== 'bridge')) return next(e)
     // Claude Code offers SendUserFile only while Remote Control is on (2.1.352).
-    const remote = (await $.tool.list().catch(() => [])).some(t => t.name === 'SendUserFile')
+    // A list that failed says nothing either way.
+    const tools = await $.tool.list().catch(() => undefined)
+    if (!tools) return next(e)
+    const remote = tools.some(t => t.name === 'SendUserFile')
     if (remote === (told ?? false)) return next(e)
     told = remote
     return next({ ...e, context: [...(e.context ?? []), remote ? REMOTE_ON : REMOTE_OFF] })
@@ -1661,14 +1673,19 @@ export const register: Register = (on, options) => {
     return next(e)
   })
 
-  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last Remote Control line; a compaction may drop it.
+  // /clear, a resume or a rewind swaps in a conversation that may never have heard the last Remote Control line, or heard
+  // one since taken back; a compaction may drop it. What it holds afterwards counts; holding none, it is not known.
   on('session.compact', async ($, e, next) => {
-    if (e.trigger !== 'precompute' && !e.agentId) told = undefined
-    return next(e)
+    const isMain = e.trigger !== 'precompute' && !e.agentId
+    if (isMain) told = undefined
+    const done = await next(e)
+    if (isMain && done.messages) told = lastTold(done.messages)
+    return done
   })
   on('session.load', async ($, e, next) => {
     told = undefined
     const done = await next(e)
+    told = lastTold(await $.session.messages().catch(() => []))
     void measureSession($).catch(() => undefined)
     return done
   })
