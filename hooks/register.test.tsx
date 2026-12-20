@@ -1,6 +1,6 @@
 import { expect, test, type TestBody } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, leastFor, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, shownZoom, zoomed } from './register'
+import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, leastFor, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, pointed, shownZoom, zoomed } from './register'
 
 type Zoomed = { z: number; x: number; y?: number }
 
@@ -959,7 +959,7 @@ test('a zoomed picture in the preview is drawn larger, says how much, and its [â
   expect((await pane.find({ type: 'Text', text: /200%/ }))?.text).toContain('200%')
   expect((await pane.find({ type: 'Text', text: /\+\/-/ }))).toBeDefined()
   // Larger than the pane, the hint row says how to move it.
-  expect(await pane.find({ type: 'Text', text: 'h j k l / wheel' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: 'drag / h j k l' })).toBeDefined()
   await pane.press({ key: 'zoom-in' })
   expect((store.get('zoom')?.value as Zoomed).z).toBe(3)
   await pane.press({ key: 'zoom-out' })
@@ -969,7 +969,64 @@ test('a zoomed picture in the preview is drawn larger, says how much, and its [â
   store.set('zoom', { value: { z: 1, x: 0 }, version: 9 })
   pane = await mount()
   expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
-  expect(await pane.find({ type: 'Text', text: 'h j k l / wheel' })).toBeUndefined()
+  expect(await pane.find({ type: 'Text', text: 'drag / h j k l' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('a drag moves a zoomed picture by the cells moved; a click zooms one step in, centred where it was clicked', () => {
+  const v = { fit: { width: 58, height: 33 }, room: { width: 58, height: 40 } }
+  const press = { n: 1, x: 10, y: 5, dx: 0, dy: 0, isMoved: false, isUp: false }
+  // Only pressed: nothing yet.
+  expect(pointed(press, { z: 2, x: 30, y: 13 }, v)).toBeUndefined()
+  // Dragged 6 left and 3 down: the picture follows the pointer, from where the press found it.
+  expect(pointed({ ...press, dx: -6, dy: 3, isMoved: true }, { z: 2, x: 30, y: 13 }, v)).toEqual({ z: 2, x: 36, y: 10 })
+  // No further than its edges, and let go after a move, it stays: no zoom.
+  expect(pointed({ ...press, dx: 100, dy: -100, isMoved: true, isUp: true }, { z: 2, x: 30, y: 13 }, v)).toEqual({ z: 2, x: 0, y: 26 })
+  // Moved and brought back before letting go is still a drag.
+  expect(pointed({ ...press, isMoved: true, isUp: true }, { z: 2, x: 30, y: 13 }, v)).toEqual({ z: 2, x: 30, y: 13 })
+  // A click on the fitted picture's cell 35, 20 zooms to 150% with that point in the middle of the window.
+  expect(pointed({ ...press, x: 35, y: 20, isUp: true }, { z: 1, x: 0, y: 0 }, v)).toEqual({ z: 1.5, x: 24, y: 10 })
+  // A drag on a picture that fits moves nothing.
+  expect(pointed({ ...press, dx: 5, dy: 5, isMoved: true }, { z: 1, x: 0, y: 0 }, v)).toEqual({ z: 1, x: 0, y: 0 })
+})
+
+test('the preview\'s picture hears the pointer: a drag moves it, a click zooms in', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>([
+    ['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/shot.png'], active: 0, showPath: false } }, version: 1 }],
+    ['zoom', { value: { z: 1, x: 0 }, version: 1 }],
+  ])
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1600\npixelHeight: 900', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.exists', () => ({ value: true }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  let pane = await mount()
+  expect(await pane.find({ type: 'Client', key: 'zoom-pointer' })).toBeDefined()
+  // A click on the fitted picture zooms it in one step.
+  await pane.pointer({ type: 'down', x: 20, y: 5, button: 'left' })
+  await pane.pointer({ type: 'up', x: 20, y: 5, button: 'left' })
+  expect((store.get('zoom')?.value as Zoomed).z).toBe(1.5)
+  await pane.unmount()
+  // At 200%, a drag 5 columns left and 3 rows up shows 5 columns further right and 3 rows further down.
+  store.set('zoom', { value: { z: 2, x: 10, y: 2 }, version: 9 })
+  pane = await mount()
+  await pane.pointer({ type: 'down', x: 30, y: 8, button: 'left' })
+  await pane.pointer({ type: 'move', x: 27, y: 6, button: 'left' })
+  await pane.pointer({ type: 'move', x: 25, y: 5, button: 'left' })
+  await pane.pointer({ type: 'up', x: 25, y: 5, button: 'left' })
+  expect(store.get('zoom')?.value).toEqual({ z: 2, x: 15, y: 5 })
   await pane.unmount()
 })
 
