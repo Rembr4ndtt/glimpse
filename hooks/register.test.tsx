@@ -253,6 +253,31 @@ test('a PDF without poppler says how to get it', async ($, on) => {
   await ui.unmount()
 })
 
+test('two drawings of one PDF page at once make it once', async ($, on) => {
+  const ran: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
+    ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/doc.pdf'], active: 0, showPath: false } }, version: 1 } }
+    : { value: { value: undefined, version: 0 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  on('process.run', async (_, e) => {
+    ran.push(e.argv[0]!)
+    if (e.argv[0] === 'pdftoppm') await new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, 20))
+    const stdout = e.argv[0] === 'pdfinfo' ? 'Pages: 3' : e.argv[0] === 'printenv' ? '/T/' : 'pixelWidth: 1200\npixelHeight: 1600'
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  // The same pane drawn twice at once, as on the terminal and an attached desktop.
+  const mount = (surface: string) => $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface,
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  } as never)
+  const panes = await Promise.all([mount('terminal'), mount('desktop')])
+  expect(ran.filter(c => c === 'pdftoppm').length).toBe(1)
+  for (const pane of panes) await pane.unmount()
+})
+
 test('the strip shows at most 8 tiles and counts the rest', async ($, on) => {
   const list = Array.from({ length: 11 }, (_, i) => ({ n: i + 1, file: `/p/${i}.png` }))
   on('state.get', (_, e) => ((e as { key?: string }).key === 'pasted'
