@@ -988,7 +988,8 @@ test('a code file opens in the preview as numbered text, with search and edit ke
 
 test('an open search puts a field in the header, counts the matches and marks them', async ($, on) => {
   const { pane, store } = await textPane($, on, { path: '/w/app.py', query: 'hi', at: 1, isOpen: true, jump: 3 }, [], [])
-  expect((await pane.find({ type: 'Input' }))?.props).toMatchObject({ value: 'hi' })
+  // Empty, with the keyword dim in it: Enter goes on to the next match, typing starts a new keyword.
+  expect((await pane.find({ type: 'Input' }))?.props).toMatchObject({ placeholder: 'hi' })
   expect(JSON.stringify(await pane.findAll({ type: 'Text' }))).toContain('2/2')
   expect(await pane.find({ type: 'Box', key: 'search-hit-3' })).toBeDefined()
   await pane.press({ key: 'search-next' })

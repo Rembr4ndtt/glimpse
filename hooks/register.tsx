@@ -464,7 +464,7 @@ function work($: EngineInterface, job: Job): Promise<unknown> {
   if (job.kind === 'settle') return settlePane($)
   if (job.kind === 'edit') return edit($, job.path, job.line)
   if (job.kind === 'reveal') return reveal($)
-  if (job.kind === 'focus') return $.ui.focus({ requestId: PANE, key: job.key })
+  if (job.kind === 'focus') return focusOn($, job.key)
   return showPictures($, job.id, job.paths, job.budget)
 }
 async function serve($: EngineInterface) {
@@ -868,12 +868,17 @@ function breaks(line: string, width: number) {
   ends.push(at)
   return ends
 }
-// Enter in the search field: a new keyword jumps to its first match, the same one to the next; an empty one ends it.
-export const submitted = (s: Search, path: string, value: string): Search =>
-  value ? { path, query: value, at: s.path === path && s.query === value ? s.at + 1 : 0, isOpen: true, jump: s.jump + 1 }
-    : { path, query: '', at: 0, isOpen: false, jump: s.jump + 1 }
+// Enter in the search field: a new keyword jumps to its first match, the same one to the next. The field empties itself on
+// Enter, so an empty one goes on with the keyword, and with none leaves the search.
+export function submitted(s: Search, path: string, value: string): Search {
+  const query = value || (s.path === path ? s.query : '')
+  if (!query) return { path, query: '', at: 0, isOpen: false, jump: s.jump + 1 }
+  return { path, query, at: s.path === path && s.query === query ? s.at + 1 : 0, isOpen: true, jump: s.jump + 1 }
+}
 // What the preview drew last, for its keys: whether its search field holds them, its matches, and the current one's line.
 let isSearchFocused = false
+// The field keeps what was typed in it by its key: each opening draws a new one, holding the keyword.
+let field = 'find-0'
 let textView = { count: 0, line: 0 }
 
 // The person's terminal editor: $VISUAL, else $EDITOR, else nano, as words with no shell between. Those known to read
@@ -886,6 +891,12 @@ export function editorArgv(visual: string, editor: string, path: string, line: n
 // Scrolls the preview to the current match, drawn under a new key at each jump, once it is drawn.
 async function reveal($: EngineInterface) {
   return $.ui.scroll({ in: PANE, to: { key: `search-hit-${(await read($, searchAt)).jump}` }, block: 'center' })
+}
+// The ui.focus hook doesn't hear the plugin's own moves, so this one says where it put the keys.
+async function focusOn($: EngineInterface, key: string) {
+  const done = await $.ui.focus({ requestId: PANE, key })
+  if (!done.deny) isSearchFocused = key === field
+  return done
 }
 // Runs on the session's $: an editor stays open far longer than a drawing does. The preview then shows the save.
 async function edit($: EngineInterface, path: string, line: number) {
@@ -1767,8 +1778,9 @@ function track(id: string, at?: { first: number; last: number } | null) {
       later({ kind: 'reveal' })
     }
     const openSearch = async () => {
+      field = `find-${Number(field.slice(5)) + 1}`
       await update($, searchAt, q => ({ ...(q.path === path ? q : sought), isOpen: true }))
-      later({ kind: 'focus', key: 'search' })
+      later({ kind: 'focus', key: field })
     }
     const turn = (by: number) => update($, pdfPageAt, n => Math.min(Math.max(1, n + by), pages))
     // Each with the cells it takes, for the lines they wrap into.
@@ -1874,7 +1886,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
         </Box>
         {sought.isOpen && (
           <Box flexDirection="row">
-            <Box flexGrow={1}><Input key="search" label="/ " placeholder="search" value={sought.query} submitLabel="find" onSubmit={value => {
+            <Box flexGrow={1}><Input key={field} label="/" placeholder={sought.query || 'search'} submitLabel="find" onSubmit={value => {
               void jump(q => submitted(q, path, value)).then(() => (value ? undefined : later({ kind: 'focus', key: 'search-open' })))
             }} /></Box>
             {found && <Text dimColor>{` ${found}`}</Text>}
@@ -1953,7 +1965,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
   // Which element of the preview holds the keys: Esc leaves the search field before it closes the preview.
   on('ui.focus', async ($, e, next) => {
     const done = await next(e)
-    if (e.component === 'Pane' && e.requestId === PANE && !done.deny) isSearchFocused = e.element === 'search'
+    if (e.component === 'Pane' && e.requestId === PANE && !done.deny) isSearchFocused = e.element === field
     return done
   })
 
