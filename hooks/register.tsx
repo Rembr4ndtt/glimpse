@@ -606,7 +606,11 @@ async function convert($: EngineInterface, path: string, budget: number, box: Sh
       if (frame.exitCode !== 0) throw new Error(frame.stderr.trim() || 'ffmpeg could not read the video')
     } else if (AUDIO.test(path)) {
       source = out.replace('.png', '-wave.png')
-      const wave = await $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', path, '-filter_complex', `showwavespic=s=1200x160:colors=${WAVE}`, '-frames:v', '1', source])
+      // Raised so its loudest point fills the height: a quiet file drew as a thin line.
+      const peak = await $.process.run(['ffmpeg', '-hide_banner', '-nostats', '-protocol_whitelist', 'file', '-i', path, '-af', 'volumedetect', '-f', 'null', '-'])
+      const max = Number(/max_volume: (-?[\d.]+) dB/.exec(peak.stderr)?.[1])
+      const gain = max < 0 ? `volume=${-max}dB,` : ''
+      const wave = await $.process.run(['ffmpeg', '-y', '-loglevel', 'error', '-protocol_whitelist', 'file', '-i', path, '-filter_complex', `${gain}showwavespic=s=1200x160:colors=${WAVE}`, '-frames:v', '1', source])
       if (wave.exitCode !== 0) throw new Error(wave.stderr.trim() || 'ffmpeg could not read the audio')
     }
     const full = (await pixels($, source)) ?? { width: 1, height: 1 }
