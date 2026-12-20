@@ -110,6 +110,8 @@ test('a .mmd or .mermaid file is drawn as one diagram in the preview pane, and a
     ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/flow.mmd'], active: 0, showPath: false } }, version: 1 } }
     : { value: { value: undefined, version: 0 } }))
   on('fs.read', () => ({ value: text }))
+  // Saved again with new text: its time changes too.
+  on('fs.stat', () => ({ value: { mtimeMs: text.length, size: text.length } }) as never)
   const mount = () => $.ui.mount({
     plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
     props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
