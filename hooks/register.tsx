@@ -543,7 +543,14 @@ function toPng($: EngineInterface, path: string, budget: number, box: Shape, cac
   const key = keyOf(cacheKey, budget, box)
   const isNew = !cache.has(key)
   const made = once(cache, $, key, () => limited(() => convert($, path, budget, box)))
-  if (isNew) void made.then(p => finished.set(key, p), () => finished.set(key, undefined))
+  // A failure is kept as one for the 5 seconds `once` waits, then forgotten with it, so the next drawing tries again.
+  if (isNew) void made.then(p => finished.set(key, p), () => {
+    finished.set(key, undefined)
+    return $.clock.sleep(5000).then(() => {
+      if (cache.get(key) === made) cache.delete(key)
+      if (finished.has(key) && !finished.get(key)) finished.delete(key)
+    })
+  }).catch(() => undefined)
   // Used last, dropped last.
   cache.delete(key)
   cache.set(key, made)
