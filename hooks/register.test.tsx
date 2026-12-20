@@ -797,6 +797,27 @@ test('a picture is written only into a temp folder that was made again if it wen
   })
 })
 
+test('a reply picture is converted no larger than the 80 × 40 cells it is shown in', async ($, on) => {
+  const sizes: string[] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    if (e.argv.includes('-Z')) sizes.push(e.argv[e.argv.indexOf('-Z') + 1]!)
+    const stdout = e.argv[0] === 'printenv' ? '/T/' : e.argv.join(' ').includes('PPID') ? '4242' : 'pixelWidth: 3000\npixelHeight: 3000'
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const ui = await $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'big', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: '![Shot](/a/big.jpg)', isFirstOfReply: true },
+  } as never)
+  await ui.unmount()
+  // 80 columns of 16 pixels, 40 rows of 34: a square picture fits 1280 wide.
+  expect(sizes[0]).toBe('1280')
+})
+
 test('a Markdown file is cut into what the preview draws, its wrapped lines joined', () => {
   const kinds = (md: string) => pieces(md).map(p => p.kind)
   expect(kinds('# A `b`\n\none\ntwo\n- x\n  y\n\n| a | b |\n|---|:-:|\n| 1 | 2 \\| 3 |\n\n```ts\n# no\n```\n- [x] done\n- [ ] not\n  yet\n***'))
