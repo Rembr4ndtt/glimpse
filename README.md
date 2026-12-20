@@ -164,7 +164,7 @@ If the prompt has text in it, click the preview once before using a key other th
 | Code and text files, search | yes | yes | yes |
 | Edit with `e` | yes | yes | no |
 | Pictures, PDF pages, video, audio | yes | yes, with ffmpeg (PDF also needs poppler) | `/preview <path>`, then `o` opens the file in its own app |
-| Thumbnails of pasted pictures | yes | no | no |
+| Thumbnails of pasted pictures | yes | yes, not yet tried by hand | no |
 
 Claude Code draws no pictures in Windows Terminal, so the features that need them are off there. Linux is tested on Ubuntu 26.04 under X11.
 
@@ -204,7 +204,7 @@ Run `/config` and set Glimpse's **Palette**:
 - **Files you open:** a linked file is read when you click it, or when you run `/preview`.
 - **Your editor:** `e` runs `$VISUAL`, else `$EDITOR`, else `nano`, on the file the preview shows, and nothing else. It never runs until you press it.
 - **Claude Code's settings file:** once per session, unless `CLAUDE_CODE_IMAGE_THUMBNAILS` is `0`, `grep` reads one line of `~/.claude.json` (or `$CLAUDE_CONFIG_DIR/.claude.json`): the feature flag that says whether Claude Code draws its own picture thumbnails, so Glimpse doesn't draw the same picture twice. Nothing else from that file reaches Glimpse.
-- **Clipboard:** read once when a new `[Image #n]` appears, never in between, and only where Glimpse shows the thumbnails. If you dropped the picture, the drag-and-drop pasteboard is read instead; to tell a drop from a paste, `osascript` asks how many seconds ago the mouse last dragged and a key was last pressed. This is macOS only.
+- **Pasted pictures:** when a new `[Image #n]` appears, Glimpse looks for the copy Claude Code keeps of it in its own temp folder (`sh` runs that lookup). Only when there is none, on macOS, the clipboard is read once, never in between. If you dropped the picture, the drag-and-drop pasteboard is read instead; to tell a drop from a paste, `osascript` asks how many seconds ago the mouse last dragged and a key was last pressed. This is macOS only.
 - **One variable it sets:** when a session starts, `CLAUDE_CODE_IMAGE_THUMBNAILS=0` in Claude Code's own process, so Glimpse draws every picture; the commands Claude Code starts inherit it. Not set where it is `1` or **Draw every picture** is off.
 - **Environment:** `printenv` reads `HOME`, `TERM`, `TERM_PROGRAM`, `TMUX`, `SSH_CONNECTION`, `CLAUDE_CONFIG_DIR`, `VISUAL` and `EDITOR`, to know the terminal, the temp folder and your editor.
 - **Temporary pictures:** resized copies and pasted pictures are kept in a folder only your account can open, inside your own temp folder on macOS and in `/tmp` on Linux. They are deleted when the session ends. If Claude Code crashes, the next start removes what it left; on Linux they stay until `/tmp` is cleared, usually at the next boot.
