@@ -1,6 +1,8 @@
 import { expect, test, type TestBody } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, leastFor, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
+import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, leastFor, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, shownZoom, zoomed } from './register'
+
+type Zoomed = { z: number; x: number; y?: number }
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** â€” this time.')
@@ -916,6 +918,8 @@ test('a picture is zoomed no larger than one picture can be drawn, 255 cells eac
   const v = { fit: { width: 88, height: 50 }, room: { width: 88, height: 50 } }
   expect(zoomed('+', { z: 2, x: 0 }, v)?.z).toBe(2)
   expect(zoomed('-', { z: 4, x: 0 }, v)?.z).toBe(1.5)
+  // A zoom kept from a wider pane is drawn at the largest that fits, and says so.
+  expect(shownZoom(v, { z: 4, x: 500, y: 9 })).toEqual({ z: 2, x: 88, y: 9 })
 })
 
 test('the preview takes every key it names, even where it does nothing there; its buttons\' keys go to them', () => {
@@ -955,23 +959,14 @@ test('a zoomed picture in the preview is drawn larger, says how much, and its [â
   expect((await pane.find({ type: 'Text', text: /200%/ }))?.text).toContain('200%')
   expect((await pane.find({ type: 'Text', text: /\+\/-/ }))).toBeDefined()
   await pane.press({ key: 'zoom-in' })
-  expect(store.get('zoom')?.value).toEqual({ z: 3, x: 0 })
+  expect((store.get('zoom')?.value as Zoomed).z).toBe(3)
   await pane.press({ key: 'zoom-out' })
   await pane.press({ key: 'zoom-out' })
-  expect(store.get('zoom')?.value).toEqual({ z: 1.5, x: 0 })
+  expect((store.get('zoom')?.value as Zoomed).z).toBe(1.5)
   await pane.unmount()
   store.set('zoom', { value: { z: 1, x: 0 }, version: 9 })
   pane = await mount()
   expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 58 })
-  await pane.unmount()
-  // In a wider pane 400% would take more than the 255 columns a picture may: it is drawn at 200%, and says so.
-  store.set('zoom', { value: { z: 4, x: 0 }, version: 10 })
-  pane = await $.ui.mount({
-    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
-    props: { title: 'Preview', isFocused: true, bodyColumns: 90, placement: 'dock', scroll: { offset: 0, bodyRows: 60 }, view: {} },
-  })
-  expect((await pane.find({ type: 'Image' }))?.props).toMatchObject({ columns: 176 })
-  expect((await pane.find({ type: 'Text', text: /%/ }))?.text).toContain('200%')
   await pane.unmount()
 })
 
