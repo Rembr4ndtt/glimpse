@@ -908,6 +908,12 @@ export function zoomed(key: string, at: { z: number; x: number }, max: number) {
 // What the preview drew last, for its keys: whether its picture zooms, how far it moves sideways, and whether it is taller
 // than the pane, which then scrolls it.
 let zoomView = { isZoomable: false, panMax: 0, isTall: false }
+// The keys the preview names. One it has no use for here (← on a picture with no room to move, [ on a one-page PDF) is still
+// taken: passed on, ← on an empty prompt opened Claude Code's background agents view. A drawn Button answers its own key.
+const PANE_KEYS = new Set([...'hjkl+=-0[]/necpo123456789', 'left', 'right', 'space'])
+export const paneTakes = (key: string, drawn: ReadonlySet<string>) => PANE_KEYS.has(key.toLowerCase()) && !drawn.has(key.toLowerCase())
+// The hotkeys of the Buttons the preview drew last.
+let paneHotkeys = new Set<string>()
 
 // A text file as the preview draws it: rows `width` cells wide, each line numbered on its first row, and the keyword's
 // matches, found as written in any case, as parts holding their number. `at` picks the current match, wrapping both
@@ -1953,6 +1959,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
       ...has(isText && !!sought.query, 11, () => named('N', 'previous')),
       ...has(isText, 7, () => <Button key="edit" plain hotkey="e" onPress={() => later({ kind: 'edit', path, line: textView.line })}><Text dimColor>edit</Text></Button>),
     ]
+    paneHotkeys = new Set(['c', 'p', 'o', ...(pages > 1 ? ['[', ']'] : []), ...(isText ? ['/', 'e'] : []), ...(isText && sought.query ? ['n'] : []), ...p.tabs.slice(0, 9).map((_, i) => String(i + 1))])
     const lines = wrapped(p.tabs.map(t => short(t).length + 6), columns) + 1 + (sought.isOpen ? 1 : 0) + (p.showPath ? Math.ceil(path.length / columns) : 0) + wrapped(keys.map(k => k.wide + 3), columns)
     const bodyRows = e.props.scroll?.bodyRows ?? (e.viewport?.rows ?? 30) - 4
     const room = { width: columns, height: Math.max(4, bodyRows - lines - 2) }
@@ -2108,6 +2115,10 @@ function track(id: string, at?: { first: number; last: number } | null) {
       .catch(() => undefined)
     return {}
   })
+
+  // Last of the preview's keys: one it names that nothing above took stops here. Typed in the search field, it is a letter.
+  on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) =>
+    e.ctrl || e.meta || isSearchFocused || e.action?.startsWith('pane:scroll') || !paneTakes(e.key, paneHotkeys) ? next(e) : {})
 
   // Which element of the preview holds the keys: Esc leaves the search field before it closes the preview.
   on('ui.focus', async ($, e, next) => {
