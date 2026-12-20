@@ -88,6 +88,16 @@ test('a mermaid diagram that would lose or change a word is not drawn', () => {
   for (const text of ['zenuml\n  A.b()', 'not a diagram']) expect(diagram(text)).toBe('')
 })
 
+test('a flowchart too big to draw quickly shows its source, without being drawn', () => {
+  // Thirty short chains side by side: 150 edges took about a second to draw, and the drawing was wider than any screen.
+  const chains = (n: number, label = '') => `graph TD\n${Array.from({ length: n }, (_, i) => `  C${i % 30}_${Math.floor(i / 30)}${label ? `["${label} ${i}"]` : ''} --> C${i % 30}_${Math.floor(i / 30) + 1}`).join('\n')}`
+  const began = Date.now()
+  expect(diagram(chains(150))).toBe('')
+  expect(diagram(chains(20, 'x'.repeat(200)))).toBe('')
+  expect(Date.now() - began).toBeLessThan(100)
+  expect(diagram(chains(10))).toContain('C9_0')
+})
+
 test('a .mmd or .mermaid file is drawn as one diagram in the preview pane, and as code where it is not one', async ($, on) => {
   let text = 'pie\n  "a" : 1'
   on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
