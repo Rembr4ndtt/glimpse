@@ -243,10 +243,17 @@ async function findFfmpeg($: EngineInterface) {
 const findHome = async ($: EngineInterface) =>
   slashed((await $.process.run((await platform($)) === 'windows' ? ['cmd', '/c', 'echo %USERPROFILE%'] : ['printenv', 'HOME'])).stdout.trim())
 
-// Opens a file in the app the system has for it.
+// Files the system would run, not open: an app, a Terminal script, or one marked executable. Pictures, video, audio and
+// PDFs open by their kind whatever their mode, so only other files are asked about.
+const RUNS = /\.(app|command|terminal|tool)$/i
+const isProgram = async ($: EngineInterface, path: string) =>
+  RUNS.test(path) || (!isMedia(path) && (await $.process.run(['test', '-f', path, '-a', '-x', path]).then(r => r.exitCode === 0, () => false)))
+// Opens a file in the app the system has for it. A program is shown in Finder on macOS, and left alone on Linux.
 async function openFile($: EngineInterface, path: string) {
   const on = await platform($)
-  let command = [on === 'linux' ? 'xdg-open' : 'open', path]
+  const runs = (on === 'macos' || on === 'linux') && (await isProgram($, path))
+  if (runs && on === 'linux') return $.ui.toast(`${path} is a program: glimpse doesn't start it.`)
+  let command = on === 'linux' ? ['xdg-open', path] : runs ? ['open', '-R', path] : ['open', path]
   if (on === 'windows' || on === 'wsl') {
     const target = on === 'wsl' ? (await $.process.run(['wslpath', '-w', path])).stdout.trim() : path.replace(/\//g, '\\')
     // PowerShell reads curly quotes as quotes too; doubled, each stays part of the name.
