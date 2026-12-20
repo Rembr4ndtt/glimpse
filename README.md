@@ -20,7 +20,7 @@ In Claude Code, everything that isn't text arrives as text. The chart Claude mad
 
 Glimpse puts those in front of you. The chart is drawn in the reply, the diagram in box lines, and your pasted pictures above the prompt. Click a file Claude links and it opens beside the chat. Under Remote Control, every file Claude shows reaches your phone too.
 
-![A short tour: a Markdown plan and a PDF open beside the chat, a chart is drawn in the reply, a code block is copied, and three pasted pictures show above the prompt](docs/tour.gif)
+![A short tour: a chart in a reply opens beside the chat and zooms in, a Markdown plan beside the chat updates when it is saved, a code file is searched with /, a mermaid flowchart is drawn in box lines, and three dropped pictures show as thumbnails above the prompt](docs/tour.gif)
 
 ## Install
 
@@ -58,7 +58,7 @@ Claude Code 2.1.346 and later can draw its own small thumbnails, in fullscreen G
 
 **The same reply, before and after.**
 
-![The same reply in plain Claude Code and with Glimpse: the chart is drawn and the code blocks are framed](docs/compare.png)
+![The same reply in plain Claude Code and with Glimpse: plain Claude Code shows the chart as its path; Glimpse draws it in a frame with its file name under it, and frames each code block with its language and a copy icon](docs/compare.png)
 
 ### Pictures right in the reply
 
@@ -66,7 +66,7 @@ A picture shows in place when Claude's reply holds `![alt](/full/path.png)` on a
 
 Where Claude Code draws its own thumbnails ([see above](#glimpse-draws-every-picture)), a picture Claude read earlier in the same answer already shows under the Read row, so the reply holds a link to it instead of a second copy.
 
-![Claude answers with a chart drawn in the reply; its file name opens it beside the chat](docs/inline.gif)
+![A chart drawn in Claude's reply, framed, with its file name under it; a click on it opens it beside the chat, where + zooms it to 150% and 200%](docs/inline.gif)
 
 You don't have to ask for it. Glimpse adds a short note to Claude's instructions: show pictures in the reply, and link other files instead of leaving a bare path. Claude follows it nearly every time, not always. The note applies to new sessions, and your `CLAUDE.md` is never touched. To turn it off, run `/config` and switch off **Tell Claude how to show files**.
 
@@ -74,7 +74,7 @@ You don't have to ask for it. Glimpse adds a short note to Claude's instructions
 
 Each block gets a frame, its language on top and a copy icon beside the first line. One click copies the code and nothing else.
 
-![Clicking the copy icon of a code block; it turns into a check mark](docs/code.gif)
+![Clicking the copy icon of a framed code block; it turns into a check mark](docs/code.gif)
 
 ### Mermaid as diagrams
 
@@ -86,7 +86,7 @@ Paste or drop several pictures and check them before you send. Click one to open
 
 If you [kept Claude Code's thumbnails](#glimpse-draws-every-picture), Glimpse leaves pasted pictures to them where Claude Code draws them (fullscreen Ghostty and kitty, tmux inside them included).
 
-![Three pasted pictures show as thumbnails; one opens beside the chat and is copied](docs/thumbnails.gif)
+![Three dropped pictures show as numbered thumbnails above the prompt; a click on the second opens it beside the chat](docs/thumbnails.gif)
 
 ### Files that reach your phone
 
@@ -98,7 +98,7 @@ Click a link to a Markdown file in a reply, or run `/preview <path>`. Where Glim
 
 Tables are fitted to the pane, check lists get real boxes, code gets the same frame and copy icon as in a reply, and links to files beside it open in a new tab.
 
-![A Markdown plan opens beside the chat, updates when the file changes, and scrolls down to a table fitted to the pane](docs/markdown.gif)
+![A Markdown plan opens beside the chat, shows two more tasks done when the file is saved, and scrolls down to a wide table fitted to the pane](docs/markdown.gif)
 
 ### Code and text files, searchable
 
@@ -114,19 +114,19 @@ In these files and in Markdown, `/` searches: type a word and press Enter for th
 
 `]` and `[` turn the pages.
 
-![A PDF opens beside the chat and turns to its second page](docs/pdf.gif)
+![A PDF opens beside the chat on its first page and turns to the second with \]](docs/pdf.gif)
 
 ### Video
 
 A video shows its size, its length and a still frame. `o` plays it in your own player. Works with mp4, mov, m4v, mkv, webm and avi.
 
-![A .mov file opens as a still frame, then plays in QuickTime Player](docs/video.gif)
+![A .mov file shows as a framed still frame in the reply; a click opens it beside the chat with its size and length, and o plays it in QuickTime Player](docs/video.gif)
 
 ### Audio
 
 Audio shows its waveform, and `space` plays or stops it. Works with mp3, m4a, wav, aac, flac, ogg, opus, aiff, aif and caf.
 
-![An audio file opens as a waveform and plays with the space bar](docs/audio.gif)
+![An audio file shows in the reply as a waveform with a play button; opened beside the chat, the space bar plays it and stops it](docs/audio.gif)
 
 <sub><a href="docs/audio.mp4">The same clip with sound</a></sub>
 
@@ -134,7 +134,7 @@ Audio shows its waveform, and `space` plays or stops it. Works with mp3, m4a, wa
 
 While Claude is working, the first `Esc` closes the preview and Claude carries on. The next one interrupts as usual.
 
-![Esc closes the preview while a command keeps running](docs/esc.gif)
+![While Claude runs a command, a Markdown preview is open beside the chat; Esc closes it and the command keeps running](docs/esc.gif)
 
 ### Keys in the preview
 
