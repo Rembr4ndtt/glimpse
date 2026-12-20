@@ -1160,9 +1160,11 @@ function page($: EngineInterface, ui: ReturnType<EngineInterface['ui']['resolve'
   const across = (wide = room, isFaint = false) => ((spare -= wide) > 0 ? <Text color={isFaint ? 'subtle' : C.frame}>{'─'.repeat(wide)}</Text> : undefined)
   // It also holds 20,000 elements, and scrolls slower the more there are: past these many cells a table is plain text.
   let cells = 600
-  const prose = (md: string, key: string, isDim = false) => (
-    <Markdown key={key} dimColor={isDim} text={linkable(beside(md, dir))} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
-  )
+  // Every file link opens in the preview; the rest, as web links, are Claude Code's to open.
+  const prose = (md: string, key: string, isDim = false) => {
+    const text = linkable(beside(md, dir))
+    return <Markdown key={key} dimColor={isDim} text={text} pressableLinks={fileHrefs(text)} onLinkPress={link => (link.href.startsWith('file://') ? openPreview($, toPath(link.href)) : undefined)} />
+  }
   // A cell that starts as a list or a heading would be drawn as one.
   const cell = (md: string) => md.replace(/^([-+*#>])(?=\s)/, '\\$1').replace(/^(\d+)([.)])(?=\s)/, '$1\\$2')
   // Most cells hold plain words, bold and code: one Text each, far lighter to scroll than a Markdown.
@@ -1386,8 +1388,9 @@ async function drawnAbove($: EngineInterface, text: string) {
 const isMedia = (path: string) => PICTURE.test(path) || VIDEO.test(path) || AUDIO.test(path) || PDF.test(path)
 // The file links of a linkable text a click opens in the preview: those it draws. Any other is Claude Code's own, which
 // shows a source file beside the chat with its line numbers.
+const fileHrefs = (text: string) => [...text.matchAll(new RegExp(String.raw`\]\((file:\/\/${TARGET})\)`, 'g'))].map(m => m[1]!)
 export const pressable = (text: string, hasPictures: boolean) =>
-  [...text.matchAll(new RegExp(String.raw`\]\((file:\/\/${TARGET})\)`, 'g'))].map(m => m[1]!).filter(href => MARKDOWN.test(toPath(href)) || MERMAID.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
+  fileHrefs(text).filter(href => MARKDOWN.test(toPath(href)) || MERMAID.test(toPath(href)) || (hasPictures && isMedia(toPath(href))))
 
 // The files of a SendUserFile call, from the model: only whole paths of files that exist, a relative one taken from the
 // session's folder.
