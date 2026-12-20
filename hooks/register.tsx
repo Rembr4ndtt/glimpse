@@ -94,8 +94,8 @@ const slashed = (path: string) => (/^[A-Za-z]:/.test(path) ? path.replace(/\\/g,
 let home = ''
 export function toPath(target: string) {
   let path = target.replace(/^file:\/\/(?:\/(?=[A-Za-z]:))?/, '')
-  // A bare % in a name is no escape.
-  try { path = decodeURIComponent(path) } catch {}
+  // A bare % in a name is no escape. An escaped slash stays escaped: decoded, it would make a name into folders.
+  try { path = decodeURIComponent(path.replace(/%2F/gi, m => `%25${m.slice(1)}`)) } catch {}
   if (home && path.startsWith('~/')) path = home + path.slice(1)
   return slashed(path)
 }
