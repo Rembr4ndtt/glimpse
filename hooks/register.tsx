@@ -521,7 +521,8 @@ type Job =
   | { kind: 'edit'; path: string; line: number }
   | { kind: 'reveal' }
   | { kind: 'focus'; key: string }
-type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void; edit: void; reveal: unknown; focus: unknown }
+  | { kind: 'restore' }
+type Results = { png: Picture; pdf: { picture: Picture; page: number; pages: number }; size: string; show: void; warm: void; settle: void; swap: void; edit: void; reveal: unknown; focus: unknown; restore: unknown }
 const jobs: { job: Job; done: (value: never) => void; fail: (why: unknown) => void }[] = []
 let wake: (() => void) | undefined
 function ask<K extends Job['kind']>($: EngineInterface, job: Job & { kind: K }): Promise<Results[K]> {
@@ -541,6 +542,7 @@ function work($: EngineInterface, job: Job): Promise<unknown> {
   if (job.kind === 'edit') return edit($, job.path, job.line)
   if (job.kind === 'reveal') return reveal($)
   if (job.kind === 'focus') return focusOn($, job.key)
+  if (job.kind === 'restore') return $.ui.scroll({ in: PANE, to: 'start' })
   return showPictures($, job.id, job.paths, job.budget)
 }
 async function serve($: EngineInterface) {
@@ -1056,6 +1058,11 @@ export function editorArgv(visual: string, editor: string, path: string, line: n
   const name = argv[0]!.split(/[\\/]/).pop()!.replace(/\.exe$/i, '')
   return [...argv, ...(line > 0 && /^(nano|vi|vim|nvim|emacs)$/.test(name) ? [`+${line}`] : []), path]
 }
+// Where each tab was left scrolled, by path: switching back finds it there, and a tab opened anew starts at its top. The
+// tab drawn last, and the place the next scroll is moved to instead, once.
+const tabScroll = new Map<string, number>()
+let shownTab = ''
+let restoreTo: number | undefined
 // Scrolls the preview to the current match, drawn under a new key at each jump, once it is drawn.
 async function reveal($: EngineInterface) {
   return $.ui.scroll({ in: PANE, to: { key: `search-hit-${(await read($, searchAt)).jump}` }, block: 'center' })
@@ -1940,6 +1947,11 @@ function track(id: string, at?: { first: number; last: number } | null) {
     await read($, seen)
     const path = p.tabs[p.active]
     if (!path) return <Text dimColor>Nothing to preview.</Text>
+    if (path !== shownTab) {
+      shownTab = path
+      restoreTo = tabScroll.get(path) ?? 0
+      void ask($, { kind: 'restore' }).catch(() => undefined)
+    }
     const mtime = await look($, path)
     const name = (f: string) => f.split('/').pop() ?? f
     const short = (f: string) => (name(f).length > 18 ? `${name(f).slice(0, 8)}…${name(f).slice(-8)}` : name(f))
@@ -2173,6 +2185,14 @@ function track(id: string, at?: { first: number; last: number } | null) {
   on('ui.key', { component: 'Pane', requestId: PANE }, async ($, e, next) =>
     e.ctrl || e.meta || isSearchFocused || e.action?.startsWith('pane:scroll') || !paneTakes(e.key, paneHotkeys) ? next(e) : {})
 
+  // The preview's scrolls: each tab's place is kept, and a tab drawn anew is moved back to its own.
+  on('ui.scroll', { component: 'Pane', requestId: PANE }, async ($, e, next) => {
+    const offset = restoreTo ?? e.offset
+    restoreTo = undefined
+    tabScroll.set(shownTab, offset)
+    return next({ ...e, offset })
+  })
+
   // Which element of the preview holds the keys: Esc leaves the search field before it closes the preview.
   on('ui.focus', async ($, e, next) => {
     const done = await next(e)
@@ -2204,6 +2224,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
     if ((e as { id?: string }).id === PANE) {
       held = undefined
       fittedSize = ''
+      tabScroll.clear()
+      shownTab = ''
       // What its tab was playing has no stop button any more.
       const now = await read($, playing)
       if (now && (await read($, preview)).tabs.includes(now)) await toggleAudio($, now)
