@@ -558,6 +558,37 @@ test('a small picture is drawn large enough to read: 40 columns at least in a re
   await pane.unmount()
 })
 
+test('a narrow picture\'s name stays on one line, an audio card names its file, and a video still is framed as a picture is', async ($, on) => {
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: { value: (e as { key?: string }).key === 'hasFfmpeg' ? true : undefined, version: 1 } }) as never)
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => {
+    const file = e.argv.find(a => a.startsWith('/a/')) ?? ''
+    const stdout = file.endsWith('.jpg') ? `${file}\n  pixelWidth: 40\n  pixelHeight: 400` : 'width=1920\nheight=1080\npixelWidth: 1200\npixelHeight: 160'
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const mount = (text: string) => $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: text, surface: 'terminal', viewport: { columns: 120, rows: 60, isFullscreen: false },
+    props: { text, isFirstOfReply: true },
+  } as never)
+  const narrow = await mount('![Bar](/a/a-rather-long-file-name-for-a-bar.jpg)')
+  const row = (await narrow.find({ type: 'Box', key: 'name-0-row' }))!.props as { width: number }
+  const label = (await narrow.find({ type: 'Button', key: 'name-0' }))!
+  expect(row.width).toBeGreaterThanOrEqual(24)
+  expect(JSON.stringify(label).includes('a-rather-long-file-name-for-a-bar.jpg')).toBe(false)
+  expect(JSON.stringify(label)).toContain('…')
+  await narrow.unmount()
+  const audio = await mount('![Song](/a/deep/folder/song.mp3)')
+  expect(JSON.stringify(await audio.find({ type: 'Button', key: 'name-0' }))).toContain('song.mp3')
+  expect(JSON.stringify(await audio.find({ type: 'Button', key: 'name-0' }))).not.toContain('/a/deep/folder')
+  await audio.unmount()
+  const video = await mount('![Clip](/a/clip.mp4)')
+  expect((await video.find({ type: 'Box', key: 'frame-0' }))?.props).toMatchObject({ borderStyle: 'single' })
+  await video.unmount()
+})
+
 test('a picture that may be see-through is never taken for an opaque one', () => {
   for (const name of ['rgb24', 'gray', 'gray16be', 'yuvj420p', 'yuv444p', 'bgr24']) expect(hasNoAlpha(name)).toBe(true)
   for (const name of ['rgba', 'bgra', 'rgba64be', 'ya8', 'yuva420p', 'gbrap', 'pal8', '']) expect(hasNoAlpha(name)).toBe(false)
