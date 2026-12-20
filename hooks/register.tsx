@@ -2011,7 +2011,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
     // One column of room on each side, and a row above and below the picture.
     const columns = Math.max(10, e.props.bodyColumns - 2)
     const isPicture = PICTURE.test(path)
-    const isZoomable = canShow && isPicture
+    // A PDF page is a picture too, and zooms like one.
+    const isZoomable = canShow && (isPicture || isPdf)
     const stored: Zoom = isZoomable ? await read($, zoomAt) : { z: 1, x: 0 }
     const named = (key: string, what: string) => <Text><Text color="permission">{key}</Text><Text dimColor>: {what}</Text></Text>
     // As wide as the words it stands in for, so nothing moves.
@@ -2040,7 +2041,13 @@ function track(id: string, at?: { first: number; last: number } | null) {
       await update($, searchAt, q => ({ ...(q.path === path ? q : sought), isOpen: true }))
       later({ kind: 'focus', key: field })
     }
-    const turn = (by: number) => update($, pdfPageAt, n => Math.min(Math.max(1, n + by), pages))
+    // A zoom belongs to the page it was made on: a new page opens fitted.
+    const turn = async (by: number) => {
+      const now = await read($, pdfPageAt)
+      if (Math.min(Math.max(1, now + by), pages) === now) return
+      await update($, zoomAt, () => ({ z: 1, x: 0 }))
+      await update($, pdfPageAt, n => Math.min(Math.max(1, n + by), pages))
+    }
     // Each with the cells it takes, for the lines they wrap into.
     const keys = [
       ...has(true, 10, () => named('esc', 'close')),
@@ -2092,10 +2099,12 @@ function track(id: string, at?: { first: number; last: number } | null) {
     const cells = fitted && sizeAt(fitted, zoom.z)
     // Larger, it is drawn from a picture converted at that size once it is ready; until then the fitted one, scaled.
     const zoomBox = { width: Math.round(box.width * zoom.z), height: Math.round(box.height * zoom.z) }
-    const sharp = zoom.z > 1 && picture && !isDragged ? finished.get(keyOf(path, WHOLE, zoomBox)) : undefined
-    if (zoom.z > 1 && picture && !isDragged && !finished.has(keyOf(path, WHOLE, zoomBox))) {
+    // A PDF page is made again from the PDF at that size, under the key pdfPage keeps it by.
+    const sharpKey = keyOf(pdf ? `pdf:${path}@${mtime}@${pdf.page}` : path, WHOLE, zoomBox)
+    const sharp = zoom.z > 1 && picture && !isDragged ? finished.get(sharpKey) : undefined
+    if (zoom.z > 1 && picture && !isDragged && !finished.has(sharpKey)) {
       await read($, loaded)
-      void ask($, { kind: 'png', path, budget: WHOLE, box: zoomBox }).then(() => update($, loaded, n => n + 1)).catch(() => undefined)
+      void ask($, pdf ? { kind: 'pdf', path, page: pdf.page, mtime, box: zoomBox } : { kind: 'png', path, budget: WHOLE, box: zoomBox }).then(() => update($, loaded, n => n + 1)).catch(() => undefined)
     }
     const panMax = cells ? Math.max(0, cells.width - room.width) : 0
     const tallMax = cells ? Math.max(0, cells.height - room.height) : 0
