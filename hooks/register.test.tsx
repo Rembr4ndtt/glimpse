@@ -139,6 +139,20 @@ test('an image line right under or above text is still drawn', () => {
     expect(blocks(text, true).some(b => b.kind === 'image')).toBe(false)
 })
 
+test('a picture line inside any fence stays code, blank lines in the fence or not', () => {
+  for (const text of [
+    '~~~\na\n\n![p](/a/b.png)\n~~~',
+    '````\n```\n\n![p](/a/b.png)\n```\n````',
+    '- a\n\n  ```\n  x\n\n  ![p](/a/b.png)\n  ```',
+    '   ```\nx\n\n![p](/a/b.png)\n   ```',
+  ]) for (const isPlain of [true, false]) expect(blocks(text, isPlain).some(b => b.kind === 'image')).toBe(false)
+  // A fence closed by a shorter run or the other mark is still open; after the real close, pictures are drawn again.
+  expect(blocks('````\n```\n\n![p](/a/b.png)\n````\n\n![q](/a/c.png)', true).filter(b => b.kind === 'image').map(b => b.kind === 'image' && b.path)).toEqual(['/a/c.png'])
+  expect(blocks('```\n~~~\n\n![p](/a/b.png)\n```\n\n![q](/a/c.png)', true).filter(b => b.kind === 'image').length).toBe(1)
+  // Backticks in the info string make no fence.
+  expect(blocks('```a``` b\n\n![q](/a/c.png)', true).some(b => b.kind === 'image')).toBe(true)
+})
+
 test('an md tab is drawn as Markdown in the preview pane', async ($, on) => {
   on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'
     ? { value: { value: { shape: 'preview-1', value: { tabs: ['/a/notes.md'], active: 0, showPath: false } }, version: 1 } }
