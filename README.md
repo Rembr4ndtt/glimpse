@@ -1,3 +1,5 @@
+<p align="center"><img src="docs/glimpse.svg" width="112" alt="Glimpse logo: a crocodile eye"></p>
+
 <h1 align="center">Glimpse</h1>
 
 <p align="center"><em>See the code, pictures and files Claude talks about, right beside the chat.</em></p>
