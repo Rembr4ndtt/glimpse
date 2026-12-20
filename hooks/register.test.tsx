@@ -549,8 +549,10 @@ test('after a rewind or a compaction the conversation\'s own last Remote Control
   })
   on('prompt.submit', (_, e) => ({ text: e.text, context: e.context }))
   on('session.messages', () => ({ value: said }) as never)
-  on('session.load', () => ({ id: 'other' }) as never)
+  // The kit can't swap a conversation in: the load is refused, and the conversation read afterwards is the one given here.
+  on('session.load', () => ({ skip: 'no engine' }) as never)
   on('session.compact', () => ({ messages: kept }) as never)
+  const compact = () => $.session.compact({ trigger: 'manual', messages: [user('a')] } as never).catch(() => undefined)
   const send = async () => (await $.prompt.submit({ text: 'hi', wait: false, origin: { kind: 'composer' } })).context ?? []
   const user = (text: string) => ({ role: 'user', text, toolUses: [] as never[] })
   expect(await send()).toEqual([REMOTE_ON])
@@ -566,14 +568,14 @@ test('after a rewind or a compaction the conversation\'s own last Remote Control
   expect(await send()).toEqual([REMOTE_OFF])
   // A compaction that kept the off line keeps it; one that dropped every line, with Remote Control on, says it again.
   kept = [user(REMOTE_OFF)]
-  await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
+  await compact()
   expect(await send()).toEqual([])
   tools = ['Read', 'SendUserFile']
   kept = [user(`${REMOTE_ON}\n\n${REMOTE_OFF}`)]
-  await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
+  await compact()
   expect(await send()).toEqual([REMOTE_ON])
   kept = [user('summary')]
-  await $.session.compact({ trigger: 'manual' } as never).catch(() => undefined)
+  await compact()
   expect(await send()).toEqual([REMOTE_ON])
   // With Remote Control off and no line in the conversation, nothing is said.
   tools = ['Read']
