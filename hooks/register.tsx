@@ -22,7 +22,6 @@ const PANE = 'preview'
 const copied = atom({ plugin: 'glimpse', key: 'copied' } as const, '')
 // The audio file playing now, '' when none.
 const playing = atom({ plugin: 'glimpse', key: 'playing' } as const, '')
-// The reply picture shown twice as large, as `requestId:index`; '' when none.
 // The files open in the preview pane, as tabs.
 const preview = atom({ plugin: 'glimpse', key: 'preview' } as const, { tabs: [], active: 0, showPath: false }, { shape: 'preview-1' })
 // The PDF page shown, and the active file's modification time: a save redraws the pane.
@@ -348,11 +347,11 @@ const sourceOf = (p: Picture) => (p.file ? { file: p.file, format: 'png' as cons
 const WHOLE = 1.9 * 1024 * 1024
 // A cell in pixels on a Retina screen; the preview asks the terminal for its own, which tmux does not pass on.
 const CELL: Shape = { width: 16, height: 34 }
-// A picture in a reply: at most 80 columns by 40 rows, as large as Claude Code's own once clicked, so a screenshot's text
-// reads. A click opens it in the preview, where it zooms; enlarged in place it was heavy and looked like Claude Code's.
+// A picture in a reply: at most 80 columns by 40 rows, so a screenshot's text reads. A click opens it in the preview,
+// where it zooms.
 const PLACE: Shape = { width: 80, height: 40 }
-// Converted once, at most this large, for both sizes: the terminal scales it down well enough.
-const INLINE: Shape = { width: 160 * CELL.width, height: 60 * CELL.height }
+// Converted once, as large as that place: the terminal scales it down well enough to a narrower one.
+const INLINE: Shape = { width: PLACE.width * CELL.width, height: PLACE.height * CELL.height }
 // The columns and rows a picture takes in a place of at most `max` cells: its shape kept, and never larger than it is.
 export function inCells(picture: Shape, max: Shape, cell = CELL): Shape {
   const scale = Math.min(1, (max.width * cell.width) / picture.width, (max.height * cell.height) / picture.height)
