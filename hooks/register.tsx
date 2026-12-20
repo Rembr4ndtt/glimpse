@@ -518,6 +518,20 @@ async function serve($: EngineInterface) {
   }
 }
 
+// Conversions (sips, ffmpeg, pdftoppm) run at most three at once: a reply of many pictures started them all together.
+let converting = 0
+const turns: (() => void)[] = []
+async function limited<T>(make: () => Promise<T>) {
+  while (converting >= 3) await new Promise<void>(go => turns.push(go))
+  converting++
+  try {
+    return await make()
+  } finally {
+    converting--
+    turns.shift()?.()
+  }
+}
+
 // Inside tmux Claude Code sends a picture again each time its tab gets the focus, and it is blank until all of it is
 // there; the wait after a scroll grows with the bytes too. So one over this size is drawn with the 256 colors that fit it
 // best, about half the size. The preview shows one picture, large: it keeps every color up to a higher size.
@@ -528,7 +542,7 @@ const lightFrom = (box: Shape) => (box !== INLINE && Math.max(box.width, box.hei
 function toPng($: EngineInterface, path: string, budget: number, box: Shape, cacheKey = path): Promise<Picture> {
   const key = keyOf(cacheKey, budget, box)
   const isNew = !cache.has(key)
-  const made = once(cache, $, key, () => convert($, path, budget, box))
+  const made = once(cache, $, key, () => limited(() => convert($, path, budget, box)))
   if (isNew) void made.then(p => finished.set(key, p), () => finished.set(key, undefined))
   // Used last, dropped last.
   cache.delete(key)
@@ -647,7 +661,7 @@ async function pdfPage($: EngineInterface, path: string, page: number, mtime: nu
   if (hit) return { picture: await hit, page: at, pages }
   const out = `${await temp($)}/${Date.now()}-${Math.random().toString(36).slice(2)}`
   try {
-    const made = await $.process.run(['pdftoppm', '-png', '-scale-to', '2400', '-f', String(at), '-l', String(at), '-singlefile', path, out])
+    const made = await limited(() => $.process.run(['pdftoppm', '-png', '-scale-to', '2400', '-f', String(at), '-l', String(at), '-singlefile', path, out]))
     if (made.exitCode !== 0) throw new Error(made.stderr.trim() || 'pdftoppm could not read the PDF')
     return { picture: await toPng($, `${out}.png`, WHOLE, box, key), page: at, pages }
   } finally {
