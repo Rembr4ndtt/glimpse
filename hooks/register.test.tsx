@@ -1,6 +1,6 @@
 import { expect, test, type TestBody } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, nextPicture, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
+import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — this time.')
@@ -778,6 +778,15 @@ test('the preview\'s zoom keys step through 50% to 400% of the fitted size, 0 fi
   // A picture as narrow as the pane has nothing to move: the arrows stay the pane's.
   expect(zoomed('left', fit, 0)).toBeUndefined()
   expect(zoomed('x', fit, 0)).toBeUndefined()
+})
+
+test('the preview takes every key it names, even where it does nothing there; its buttons\' keys go to them', () => {
+  const drawn = new Set(['c', 'p', 'o', '1'])
+  // Passed on, ← on an empty prompt opened Claude Code's background agents view.
+  for (const key of ['left', 'right', 'h', 'l', 'j', 'k', '+', '=', '-', '0', '[', ']', '/', 'n', 'N', 'e', 'space', '2', '9']) expect(paneTakes(key, drawn)).toBe(true)
+  // A drawn button answers its own key; the rest is not the preview's.
+  for (const key of ['c', 'p', 'o', '1', 'up', 'down', 'escape', 'tab', 'x', 'q']) expect(paneTakes(key, drawn)).toBe(false)
+  expect(paneTakes('n', new Set(['n']))).toBe(false)
 })
 
 test('a zoomed picture in the preview is drawn larger, says how much, and its [−] [+] change it', async ($, on) => {
