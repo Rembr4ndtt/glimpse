@@ -29,6 +29,12 @@
       ],
       "default": "theme"
     },
+    "drawEveryPicture": {
+      "type": "boolean",
+      "title": "Draw every picture (turns off Claude Code's thumbnails)",
+      "description": "Glimpse turns off Claude Code's own picture thumbnails for its sessions and draws every picture itself. Switch off to keep Claude Code's thumbnails; setting CLAUDE_CODE_IMAGE_THUMBNAILS=1 keeps them too.",
+      "default": true
+    },
     "tellClaude": {
       "type": "boolean",
       "title": "Tell Claude how to show files",

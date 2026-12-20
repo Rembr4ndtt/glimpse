@@ -348,10 +348,10 @@ async function learnTerminal($: EngineInterface) {
   const client = at.isTmux ? await output($, ['tmux', 'display-message', '-p', '#{client_termname}']).catch(() => '') : ''
   // Claude Code's own flag, as it keeps it: only this one key is read, and where it can't be, glimpse draws. Thumbnails
   // turned off with the setting make it moot.
-  const flag = setting === '0' ? '' : await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
+  const flag = (setting === '0' || thumbnailsOff) ? '' : await output($, ['grep', '-o', `"${THUMBNAIL_FLAG}": *[a-z]*`, `${config || home}/.claude.json`]).catch(() => '')
   // Last: where it fails, as in the test kit, which has no version(), the rest is learned.
   const { version, base } = await $.session.version()
-  own = { version: base ?? version, setting: setting ?? '', isGhosttyOrKitty: drawsOwnThumbnails({ ...at, client }), isFlagOn: /true/.test(flag) }
+  own = { version: base ?? version, setting: thumbnailsOff ? '0' : setting ?? '', isGhosttyOrKitty: drawsOwnThumbnails({ ...at, client }), isFlagOn: /true/.test(flag) }
 }
 // Inside tmux the terminal attached is tmux's to say.
 export const drawsOwnThumbnails = (t: { isTmux: boolean; isRemote: boolean; program: string; term: string; client: string }) =>
@@ -362,6 +362,16 @@ export const drawsOwnThumbnails = (t: { isTmux: boolean; isRemote: boolean; prog
 // Unless CLAUDE_CODE_IMAGE_THUMBNAILS is 1, they also wait on a feature flag Claude Code gets only with a sign-in and keeps
 // in .claude.json: signed out none were drawn, and with that one flag copied in they were (2.1.352). Not found: glimpse draws.
 const THUMBNAIL_FLAG = 'tengu_curried_ember'
+// Whether glimpse turned Claude Code's thumbnails off in this process: it then draws every picture itself.
+let thumbnailsOff = false
+// Claude Code reads CLAUDE_CODE_IMAGE_THUMBNAILS each time it draws, so set from a hook it holds in this same session
+// (measured on 2.1.353). Kept where the person set it to 1 or switched Draw every picture off.
+async function turnOffThumbnails($: EngineInterface) {
+  if ((await $.env.get('CLAUDE_CODE_IMAGE_THUMBNAILS')) === '1') return
+  const done = await $.env.set('CLAUDE_CODE_IMAGE_THUMBNAILS', '0')
+  if (done.deny) return $.ui.log(`could not turn off Claude Code's thumbnails: ${done.deny}`, { to: 'debug' })
+  thumbnailsOff = true
+}
 type Own = { version: string; setting: string; isGhosttyOrKitty: boolean; isFlagOn: boolean }
 let own: Own = { version: '', setting: '', isGhosttyOrKitty: false, isFlagOn: false }
 const PASTED_SINCE = '2.1.346'
@@ -1803,6 +1813,8 @@ export const register: Register = (on, options) => {
   on('session.start', async ($, e, next) => {
     home = await findHome($).catch(() => '')
     await findFfmpeg($).catch(() => undefined)
+    // First: glimpse's own thumbnail check reads the setting.
+    if (options.drawEveryPicture !== false) await turnOffThumbnails($).catch(() => undefined)
     await learnTerminal($).catch(() => undefined)
     void serve($)
     void measureSession($).catch(() => undefined)
