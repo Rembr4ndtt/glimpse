@@ -20,7 +20,7 @@ In Claude Code, everything that isn't text arrives as text. The chart Claude mad
 
 Glimpse puts those in front of you. The chart is drawn in the reply, the diagram in box lines, and your pasted pictures above the prompt. Click a file Claude links and it opens beside the chat. Under Remote Control, every file Claude shows reaches your phone too.
 
-![A short tour: a chart in a reply opens beside the chat and zooms in, a Markdown plan beside the chat updates when it is saved, a code file is searched with /, a mermaid flowchart is drawn in box lines, and three dropped pictures show as thumbnails above the prompt](docs/tour.gif)
+![A short tour: a chart in a reply opens beside the chat and zooms in; a framed video still opens beside the chat and o plays it in QuickTime Player; an audio card plays with space, its button turns to Stop, and space stops it; a Markdown plan beside the chat updates when it is saved; a code file is searched with /; a mermaid flowchart is drawn in box lines; and three dropped pictures show as thumbnails above the prompt](docs/tour.gif)
 
 ## Install
 
