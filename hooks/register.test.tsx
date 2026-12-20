@@ -1,6 +1,6 @@
 import { expect, test } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, thumbsAbove, toPath, wrapped, zoomed } from './register'
+import { blocks, diagram, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, zoomed } from './register'
 
 test('bold and code paragraphs and flat lists are drawn, the rest stays markdown', async () => {
   const lead = blocks('**Cover** — kali ini.')
@@ -882,4 +882,122 @@ test('a picture that cannot be converted is its link, never an empty box, where 
   expect((await ui.findAll({ type: 'Image' })).length).toBe(1)
   expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).toContain('/a/bad.png')
   await ui.unmount()
+})
+
+const rowText = (r: { parts: { text: string }[] }) => r.parts.map(p => p.text).join('')
+
+test('a text file is laid out as numbered rows, wrapped to the pane, tabs as spaces', () => {
+  const view = textRows(`def f():\n\treturn 1\n${'x'.repeat(25)}\n`, 10, '', 0)
+  expect(view.rows.map(r => r.n)).toEqual([1, 2, 0, 3, 0, 0])
+  expect(view.rows.map(rowText)).toEqual(['def f():', '    return', ' 1', 'xxxxxxxxxx', 'xxxxxxxxxx', 'xxxxx'])
+  expect(view.gutter).toBe(2)
+  expect(view.isCut).toBe(false)
+  // What a drawing holds is the cap: past it the rows stop and say so.
+  const long = textRows('abc\n'.repeat(50_000), 40, '', 0)
+  expect(long.isCut).toBe(true)
+  expect(long.rows.length).toBeLessThan(50_000)
+})
+
+test('search finds a keyword in any case, counts it, and steps through it both ways, wrapping around', () => {
+  const text = 'Hello\nnothing\nsay hello, HELLO\n'
+  const first = textRows(text, 40, 'hello', 0)
+  expect(first.count).toBe(3)
+  expect(first.current).toBe(0)
+  expect(first.line).toBe(1)
+  expect(first.rows[first.hitRow]?.n).toBe(1)
+  expect(first.rows[2]!.parts).toEqual([{ text: 'say ' }, { text: 'hello', hit: 1 }, { text: ', ' }, { text: 'HELLO', hit: 2 }])
+  expect(textRows(text, 40, 'hello', 2).line).toBe(3)
+  expect(textRows(text, 40, 'hello', 3).current).toBe(0)
+  expect(textRows(text, 40, 'hello', -1).current).toBe(2)
+  // A keyword is matched as written, never as a pattern.
+  expect(textRows('a.b axb', 40, 'a.b', 0).count).toBe(1)
+  const none = textRows(text, 40, 'bye', 0)
+  expect([none.count, none.current, none.line, none.hitRow]).toEqual([0, -1, 0, -1])
+  // A match cut by the wrap is marked on both rows.
+  expect(textRows('xxhello', 4, 'hello', 0).rows.map(r => r.parts)).toEqual([[{ text: 'xx' }, { text: 'he', hit: 0 }], [{ text: 'llo', hit: 0 }]])
+})
+
+test('Enter in the search field jumps to the first match, again to the next; an empty one ends the search', () => {
+  const s = { path: '/w/a.py', query: '', at: 0, isOpen: true, jump: 0 }
+  const found = submitted(s, '/w/a.py', 'foo')
+  expect(found).toEqual({ path: '/w/a.py', query: 'foo', at: 0, isOpen: true, jump: 1 })
+  expect(submitted(found, '/w/a.py', 'foo')).toMatchObject({ query: 'foo', at: 1, jump: 2 })
+  expect(submitted({ ...found, at: 4 }, '/w/a.py', 'bar')).toMatchObject({ query: 'bar', at: 0 })
+  // Another file's search starts over.
+  expect(submitted({ ...found, at: 4 }, '/w/b.py', 'foo')).toMatchObject({ path: '/w/b.py', at: 0 })
+  expect(submitted(found, '/w/a.py', '')).toMatchObject({ query: '', isOpen: false })
+})
+
+test('the editor is VISUAL, else EDITOR, else nano, split into words with no shell, at the line where it can be', () => {
+  expect(editorArgv('', '', '/w/a.py', 0)).toEqual(['nano', '/w/a.py'])
+  expect(editorArgv('', '', '/w/a.py', 12)).toEqual(['nano', '+12', '/w/a.py'])
+  expect(editorArgv('nvim', 'nano', '/w/a.py', 3)).toEqual(['nvim', '+3', '/w/a.py'])
+  expect(editorArgv('  ', '/usr/bin/vim -u NONE', '/w/a b.py', 3)).toEqual(['/usr/bin/vim', '-u', 'NONE', '+3', '/w/a b.py'])
+  expect(editorArgv('', 'vi', '/w/a.py', 7)).toEqual(['vi', '+7', '/w/a.py'])
+  // One it is not sure reads +line gets the file alone.
+  expect(editorArgv('', 'code --wait', '/w/a.py', 7)).toEqual(['code', '--wait', '/w/a.py'])
+  expect(editorArgv('', 'hx; rm -rf ~', '/w/a.py', 0)).toEqual(['hx;', 'rm', '-rf', '~', '/w/a.py'])
+})
+
+const textPane = async ($: Parameters<Parameters<typeof test>[1]>[0], on: Parameters<Parameters<typeof test>[1]>[1], search: unknown, runs: { argv: readonly string[]; terminal?: true }[], toasts: string[]) => {
+  const store = new Map<string, { value: unknown; version: number }>([
+    ['preview', { value: { shape: 'preview-1', value: { tabs: ['/w/app.py'], active: 0, showPath: false } }, version: 1 }],
+    ['search', { value: search, version: 1 }],
+  ])
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 50 } }) as never)
+  on('fs.exists', () => ({ value: true }) as never)
+  on('fs.read', () => ({ value: 'import os\nprint("Hi")\nprint("hi again")\n' }) as never)
+  on('ui.toast', (_, e) => { toasts.push((e as { text: string }).text); return { value: undefined } as never })
+  on('ui.scroll', () => ({ value: {} }) as never)
+  on('ui.focus', () => ({ value: {} }) as never)
+  on('process.run', (_, e) => {
+    const { argv, init } = e as unknown as { argv: string[]; init?: { terminal?: true } }
+    runs.push({ argv, terminal: init?.terminal })
+    if (init?.terminal) throw new Error('another program holds the terminal')
+    return { value: { exitCode: 0, stdout: argv[0] === 'printenv' && argv[1] === 'EDITOR' ? 'vim\n' : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } } as never
+  })
+  return { store, pane: await $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  }) }
+}
+
+test('a code file opens in the preview as numbered text, with search and edit keys', async ($, on) => {
+  const { pane } = await textPane($, on, undefined, [], [])
+  const texts = JSON.stringify(await pane.findAll({ type: 'Text' }))
+  expect(texts).toContain('print(\\"Hi\\")')
+  expect(texts).toMatch(/1\\n2\\n3/)
+  expect(texts).not.toContain('has no preview here')
+  expect(await pane.find({ type: 'Button', key: 'search-open' })).toBeDefined()
+  expect(await pane.find({ type: 'Button', key: 'edit' })).toBeDefined()
+  expect(await pane.find({ type: 'Input' })).toBeUndefined()
+  await pane.unmount()
+})
+
+test('an open search puts a field in the header, counts the matches and marks them', async ($, on) => {
+  const { pane, store } = await textPane($, on, { path: '/w/app.py', query: 'hi', at: 1, isOpen: true, jump: 3 }, [], [])
+  expect((await pane.find({ type: 'Input' }))?.props).toMatchObject({ value: 'hi' })
+  expect(JSON.stringify(await pane.findAll({ type: 'Text' }))).toContain('2/2')
+  expect(await pane.find({ type: 'Box', key: 'search-hit-3' })).toBeDefined()
+  await pane.press({ key: 'search-next' })
+  expect(store.get('search')?.value).toMatchObject({ at: 2, jump: 4 })
+  await pane.unmount()
+})
+
+test('e hands the file to the editor at the match, and says why and what else to do when the terminal is refused', async ($, on) => {
+  const runs: { argv: readonly string[]; terminal?: true }[] = []
+  const toasts: string[] = []
+  const { pane } = await textPane($, on, { path: '/w/app.py', query: 'again', at: 0, isOpen: false, jump: 1 }, runs, toasts)
+  await pane.press({ key: 'edit' })
+  expect(runs.find(r => r.terminal)?.argv).toEqual(['vim', '+3', '/w/app.py'])
+  expect(toasts.join()).toMatch(/another program holds the terminal.*o opens it/)
+  await pane.unmount()
 })
