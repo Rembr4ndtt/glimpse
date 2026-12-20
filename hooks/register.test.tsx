@@ -955,6 +955,45 @@ test('with Claude Code\'s thumbnails turned off, its settings file is not read f
   expect(greps.length).toBe(1)
 })
 
+// A session start on macOS where Claude Code's thumbnail setting reads `setting`; says what glimpse set and whether it read
+// Claude Code's flag for its thumbnails.
+const startWith = async ($: Parameters<TestBody>[0], on: Parameters<TestBody>[1], setting: string | undefined) => {
+  const sets: [string, string | undefined][] = []
+  const greps: string[][] = []
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('env.get', () => ({ value: setting }) as never)
+  on('env.set', (_, e) => { sets.push([(e as { name: string }).name, (e as { value?: string }).value]); return { value: {} } as never })
+  on('process.run', (_, e) => {
+    if (e.argv[0] === 'grep') greps.push([...e.argv])
+    return { value: { exitCode: 0, stdout: e.argv[0] === 'printenv' ? (e.argv[1] === 'CLAUDE_CODE_IMAGE_THUMBNAILS' ? setting ?? '' : '/T/') : '', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  await $.session.start({ source: 'startup', cwd: '/a' } as never).catch(() => undefined)
+  return { sets, greps }
+}
+
+test('glimpse turns off Claude Code\'s own thumbnails when the session starts, and then draws every picture', async ($, on) => {
+  const { sets, greps } = await startWith($, on, undefined)
+  expect(sets).toEqual([['CLAUDE_CODE_IMAGE_THUMBNAILS', '0']])
+  // Off, they wait on no flag: it is not read.
+  expect(greps).toEqual([])
+})
+
+test('Claude Code\'s thumbnails stay where the person set the variable to 1', async ($, on) => {
+  const { sets, greps } = await startWith($, on, '1')
+  expect(sets).toEqual([])
+  expect(greps.length).toBe(1)
+})
+
+test('Claude Code\'s thumbnails stay with Draw every picture switched off', { options: { drawEveryPicture: false } }, async ($, on) => {
+  const { sets } = await startWith($, on, undefined)
+  expect(sets).toEqual([])
+})
+
 test('a picture is written only into a temp folder that was made again if it went missing', async ($, on) => {
   const ran: string[][] = []
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
