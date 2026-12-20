@@ -1113,15 +1113,17 @@ test('a picture that failed to convert is tried again once its retry wait is ove
     plugin: 'glimpse', component: 'AssistantMessage', requestId: 'g1', surface: 'terminal', viewport: { columns: 120, rows: 66, isFullscreen: true },
     props: { text: '![A](/a/good.png)\n\n![B](/a/once.png)', isFirstOfReply: true, onScreen: { first: 0, last: 30 } },
   } as never)
-  let images = 0
-  for (let i = 0; i < 40 && images < 2; i++) {
+  // Drawn while it is converted again, then shown: never left as its link for good.
+  for (let i = 0; i < 40 && fails >= 0; i++) {
     await new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, 20))
-    const ui = await mount()
-    images = (await ui.findAll({ type: 'Image' })).length
-    await ui.unmount()
+    await (await mount()).unmount()
   }
   expect(fails).toBe(-1)
-  expect(images).toBe(2)
+  for (let i = 0; i < 20; i++) await new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, 5))
+  const ui = await mount()
+  expect((await ui.findAll({ type: 'Image' })).length).toBe(2)
+  expect(JSON.stringify(await ui.findAll({ type: 'Text' }))).not.toContain('/a/once.png')
+  await ui.unmount()
 })
 
 const rowText = (r: { parts: { text: string }[] }) => r.parts.map(p => p.text).join('')
