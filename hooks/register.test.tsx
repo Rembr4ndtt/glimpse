@@ -818,6 +818,31 @@ test('a reply picture is converted no larger than the 80 × 40 cells it is shown
   expect(sizes[0]).toBe('1280')
 })
 
+test('at most three pictures are converted at once', async ($, on) => {
+  let now = 0
+  let most = 0
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', () => ({ value: { value: undefined, version: 0 } }))
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', async (_, e) => {
+    const stdout = e.argv[0] === 'printenv' ? '/T/' : e.argv.join(' ').includes('PPID') ? '4242' : 'pixelWidth: 3000\npixelHeight: 3000'
+    if (e.argv.includes('--out')) {
+      most = Math.max(most, ++now)
+      await new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, 20))
+      now--
+    }
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const ui = await $.ui.mount({
+    plugin: 'glimpse', component: 'AssistantMessage', requestId: 'many', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: false },
+    props: { text: [1, 2, 3, 4, 5, 6].map(n => `![${n}](/a/${n}.jpg)`).join('\n\n'), isFirstOfReply: true },
+  } as never)
+  await ui.unmount()
+  expect(most).toBe(3)
+})
+
 test('a Markdown file is cut into what the preview draws, its wrapped lines joined', () => {
   const kinds = (md: string) => pieces(md).map(p => p.kind)
   expect(kinds('# A `b`\n\none\ntwo\n- x\n  y\n\n| a | b |\n|---|:-:|\n| 1 | 2 \\| 3 |\n\n```ts\n# no\n```\n- [x] done\n- [ ] not\n  yet\n***'))
