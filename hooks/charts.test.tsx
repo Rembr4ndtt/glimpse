@@ -44,6 +44,17 @@ test('a gantt is drawn on one date axis', () => {
   )
 })
 
+test('a gantt whose excluded days never end, or run for years, falls back at once', () => {
+  const began = Date.now()
+  falls(
+    'gantt\n  excludes weekends, monday, tuesday, wednesday, thursday, friday\n  Task :a1, 2026-01-01, 2d',
+    'gantt\n  excludes weekends\n  Task :a1, 2026-01-01, 30000000d',
+  )
+  expect(Date.now() - began).toBeLessThan(500)
+  // Within ten years it is still drawn.
+  expect(diagram('gantt\n  excludes weekends\n  Task :a1, 2026-01-01, 2000d')).toContain('Task')
+})
+
 test('a timeline lists the events under each period', () => {
   const art = diagram('timeline\n  title History of Social Media\n  section Early\n    2002 : LinkedIn\n    2004 : Facebook : Google\n  section Later\n    2005 : YouTube\n         : Reddit\n    2006')
   has(art, 'History of Social Media', 'Early', 'Later', '2002', '2004', '2005', '2006', 'LinkedIn', 'Facebook', 'Google', 'YouTube', 'Reddit')
