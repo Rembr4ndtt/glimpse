@@ -217,9 +217,20 @@ async function hasDrawing($: EngineInterface) {
   const on = await platform($)
   return on === 'linux' ? read($, hasFfmpeg) : on === 'macos'
 }
+// Whether each SVG states its size, by path and save: asked on every drawing of its reply.
+const svgSized = new Map<string, boolean>()
 async function drawsSvg($: EngineInterface, path: string) {
   if ((await platform($)) !== 'linux' || (await read($, hasRsvg))) return true
-  return statesSize(await $.fs.read(path, { length: 16_384 }).catch(() => ''))
+  const key = `${path}@${stamps.get(path) ?? 0}`
+  let sized = svgSized.get(key)
+  if (sized === undefined) {
+    const svg = await $.fs.read(path, { length: 16_384 }).catch(() => undefined)
+    // A read cut short says nothing about the file.
+    if (svg === undefined) return false
+    sized = statesSize(svg)
+    svgSized.set(key, sized)
+  }
+  return sized
 }
 // Whether an SVG's own tag gives its width and height in absolute units, not in % or em, nor only as a viewBox.
 export const statesSize = (svg: string) => {
