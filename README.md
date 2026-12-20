@@ -78,7 +78,7 @@ Each block gets a frame, its language on top and a copy icon beside the first li
 
 ### Mermaid as diagrams
 
-A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by Glimpse itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line Glimpse can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram.
+A `mermaid` block is drawn as a diagram in box lines. Flowcharts, sequence, state, class, ER and xy charts come from beautiful-mermaid; pie, gantt, timeline, mindmap, gitGraph, journey, quadrantChart, kanban, packet, requirementDiagram, block, architecture, C4, sankey, radar and treemap are drawn by Glimpse itself, in the simplest text form that keeps every label and value. Where a diagram would not fit, or has a line Glimpse can't read whole, you see its source instead, and so does zenuml. Copy still copies the source. A `.mmd` or `.mermaid` file opens in the preview as one diagram. A very large flowchart (over 80 edges or 4 KB) shows its source too. Known limit: in a flowchart, an edge that runs back against the flow (`C -->|no| A` in an `LR` chart) can be drawn with its label on a box's border and no line of its own; the source says what it means.
 
 ### Thumbnails of the pictures you paste
 
