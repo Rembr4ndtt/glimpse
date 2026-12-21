@@ -114,7 +114,7 @@ In these files and in Markdown, `/` searches: type a word and press Enter for th
 
 ### PDF, page by page
 
-`]` and `[` turn the pages.
+`]` and `[` turn the pages. A page zooms like a picture: click it, `+` `-`, drag, `0`, all the same. A zoomed page is made again from the PDF at that size, so small print stays sharp. A new page opens fitted.
 
 ![A PDF opens beside the chat on its first page and turns to the second with \]](docs/pdf.gif)
 
@@ -148,9 +148,9 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `Shift+C` | Copy the picture itself (macOS, Linux) |
 | `space` | Play or stop audio (macOS, Linux) |
 | `o` | Open the file in its own app; a program (an app, a script, an executable) is shown in Finder on macOS instead of started, and not opened on Linux |
-| `[` `]` | Previous and next PDF page |
+| `[` `]` | Previous and next PDF page; the new page opens fitted |
 | `1` to `9` | Switch tabs |
-| `+` or `=`, `-` | Zoom a picture in and out, 50% to 400% of the size that fits, keeping what is in the middle of the view in the middle; `[−]` and `[+]` beside its size do the same with the mouse. Claude Code draws a picture at most 255 columns wide, so in a wide preview zoom stops sooner, at 300% or 200% |
+| `+` or `=`, `-` | Zoom a picture or PDF page in and out, 50% to 400% of the size that fits, keeping what is in the middle of the view in the middle; `[−]` and `[+]` beside its size do the same with the mouse. Claude Code draws a picture at most 255 columns wide, so in a wide preview zoom stops sooner, at 300% or 200% |
 | Click on the picture | Zoom in one step, with the point you clicked in the middle |
 | Drag the picture | Move a zoomed picture, both ways |
 | `0` | Fit the picture to the preview again |

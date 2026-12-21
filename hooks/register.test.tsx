@@ -1030,6 +1030,50 @@ test('the preview\'s picture hears the pointer: a drag moves it, a click zooms i
   await pane.unmount()
 })
 
+test('a PDF page zooms like a picture: a click zooms in there, and turning the page fits the new one', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>([
+    ['preview', { value: { shape: 'preview-1', value: { tabs: ['/a/doc.pdf'], active: 0, showPath: false } }, version: 1 }],
+    ['zoom', { value: { z: 1, x: 0 }, version: 1 }],
+  ])
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => new Promise(() => {}) as never)
+  on('process.run', (_, e) => ({ value: { exitCode: 0, stdout: e.argv[0] === 'pdfinfo' ? 'Pages: 3' : 'pixelWidth: 1200\npixelHeight: 1600', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.exists', () => ({ value: true }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  const mount = () => $.ui.mount({
+    plugin: 'glimpse', component: 'Pane', requestId: 'preview', surface: 'terminal',
+    props: { title: 'Preview', isFocused: true, bodyColumns: 60, placement: 'dock', scroll: { offset: 0, bodyRows: 30 }, view: {} },
+  })
+  let pane = await mount()
+  expect(await pane.find({ type: 'Client', key: 'zoom-pointer' })).toBeDefined()
+  expect(await pane.find({ type: 'Text', text: 'click / +/-' })).toBeDefined()
+  // A click low on the page zooms one step in, with the point clicked moved toward the middle: the view goes down.
+  await pane.pointer({ type: 'down', x: 20, y: 15, button: 'left' })
+  await pane.pointer({ type: 'up', x: 20, y: 15, button: 'left' })
+  const zoomed = store.get('zoom')?.value as Zoomed & { y: number }
+  expect(zoomed.z).toBe(1.5)
+  expect(zoomed.y).toBeGreaterThan(0)
+  await pane.unmount()
+  // [ on the first page turns nothing, so the zoom stays; ] opens page 2 fitted.
+  store.set('zoom', { value: { z: 2, x: 10, y: 4 }, version: 9 })
+  pane = await mount()
+  expect(await pane.find({ type: 'Text', text: 'drag / h j k l' })).toBeDefined()
+  await pane.press({ key: 'pdf-prev' })
+  expect(store.get('zoom')?.value).toEqual({ z: 2, x: 10, y: 4 })
+  await pane.press({ key: 'pdf-next' })
+  expect(store.get('zoom')?.value).toEqual({ z: 1, x: 0 })
+  expect(store.get('pdfPage')?.value).toBe(2)
+  await pane.unmount()
+})
+
 test('a zoomed picture narrower than the pane is centred, and a taller one moves inside its window, under the header', async ($, on) => {
   // j k and the up and down arrows move a picture taller than the pane, by at most `maxY` rows.
   // A tall picture, 20 × 30 at 200%, in a window 40 × 20: 10 rows to move, none sideways.

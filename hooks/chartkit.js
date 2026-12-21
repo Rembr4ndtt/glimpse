@@ -1,0 +1,76 @@
+export const unread = () => { throw new Error('unread'); };
+// A <br> is a line break in mermaid; here a space.
+export const clean = (s) => s.replace(/<br\s*\/?>/gi, ' ').replace(/\s+/g, ' ').trim();
+export const unquote = (s) => clean(/^"(.*)"$/.exec(s.trim())?.[1] ?? s);
+export const pad = (s, n) => s + ' '.repeat(Math.max(0, n - s.length));
+export const lpad = (s, n) => ' '.repeat(Math.max(0, n - s.length)) + s;
+export const longest = (a) => Math.max(0, ...a.map(s => s.length));
+export const exact = (head, re) => { if (!re.test(head))
+    unread(); };
+export const once = (have, value) => { if (have !== undefined)
+    unread(); return value; };
+export const keyword = (t, word) => new RegExp(`^${word}\\s+(.+)$`).exec(t)?.[1];
+const EIGHTHS = '▏▎▍▌▋▊▉';
+// A bar of `width` cells filled to `frac`, in eighths; a value above zero shows at least one eighth.
+export const bar = (frac, width, isMore = true) => {
+    const n = isMore ? Math.max(1, Math.round(Math.min(1, Math.max(0, frac)) * width * 8)) : 0;
+    return '█'.repeat(Math.floor(n / 8)) + (n % 8 ? EIGHTHS[n % 8 - 1] : '');
+};
+// A box around lines, the title set into its top edge.
+export const box = (lines, title = '') => {
+    const w = Math.max(longest(lines), title ? title.length + 2 : 0);
+    const top = title ? `╭─ ${title} ${'─'.repeat(w - title.length - 1)}╮` : `╭${'─'.repeat(w + 2)}╮`;
+    return [top, ...lines.map(l => `│ ${pad(l, w)} │`), `╰${'─'.repeat(w + 2)}╯`];
+};
+// Blocks of lines side by side, tops aligned.
+export const beside = (blocks, gap = 2) => {
+    const h = Math.max(0, ...blocks.map(b => b.length)), ws = blocks.map(b => longest(b));
+    return Array.from({ length: h }, (_, r) => blocks.map((b, i) => pad(b[r] ?? '', ws[i])).join(' '.repeat(gap)).trimEnd());
+};
+// A tree as ├── └── │ lines: the roots flush left, their kids under them.
+export const forest = (roots) => {
+    const out = [];
+    const walk = (n, prefix) => n.kids.forEach((k, i) => {
+        const isLast = i === n.kids.length - 1;
+        out.push(`${prefix}${isLast ? '└── ' : '├── '}${k.text}`);
+        walk(k, prefix + (isLast ? '    ' : '│   '));
+    });
+    for (const r of roots) {
+        out.push(r.text);
+        walk(r, '');
+    }
+    return out.join('\n');
+};
+// Words wrapped to `width` cells; a word longer than that stays whole.
+export const wrap = (s, width) => {
+    const out = [];
+    let line = '';
+    for (const w of s.split(' ')) {
+        if (line && line.length + 1 + w.length > width) {
+            out.push(line);
+            line = w;
+        }
+        else
+            line = line ? `${line} ${w}` : w;
+    }
+    return [...out, line];
+};
+// `a, "b, c", d` split on the commas outside quotes, each part unquoted. A quote left open is unread.
+export const args = (s) => {
+    const out = [];
+    let cur = '', isOpen = false;
+    for (const ch of s) {
+        if (ch === '"')
+            isOpen = !isOpen;
+        if (ch === ',' && !isOpen) {
+            out.push(unquote(cur));
+            cur = '';
+        }
+        else
+            cur += ch;
+    }
+    if (isOpen)
+        unread();
+    out.push(unquote(cur));
+    return out;
+};
