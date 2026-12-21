@@ -26,6 +26,8 @@ Glimpse puts those in front of you. The chart is drawn in the reply, the diagram
 
 ## Install
 
+Pictures, PDF pages, video and audio are drawn in Ghostty and kitty, on macOS and Linux. On Windows and WSL, and in other terminals such as Terminal.app, they show as links, and everything else works ([where it works](#where-it-works)).
+
 In a Claude Code terminal session:
 
 ```
