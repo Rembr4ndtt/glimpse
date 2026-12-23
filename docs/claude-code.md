@@ -22,6 +22,7 @@ Found by measuring. An update can change these without a word, and the tests don
 | Pictures, sizes or lengths missing now and then | A program started while something is drawn is stopped when that drawing is done, so the work goes through a queue that `session.start` opens | `ask`, `serve`, `findFfmpeg` |
 | The preview is blank for a big Markdown file | One drawing holds 100,000 characters and 20,000 elements; over that it is refused whole | `MD_CHARS`, `MANY`, `page` |
 | A reply with pictures is blank | One drawing holds 2 MiB of picture data | `WHOLE`, `drawReply`, `MAX_TILES` |
+| Scrolling past pictures stutters inside tmux | Claude Code writes every cell of a picture again at each step of a scroll (2.1.357), so in a fast one we fold the pictures to no height inside a place that keeps its size | `FAST`, `isFolded`, `track` |
 | Pictures slow or blurry in Ghostty or kitty | These terminals open a file by its name, so only the name is sent | `opensFiles`, `isDirect` |
 | Pictures empty inside tmux | tmux only gets picture data, never a name, and gets it again when its tab gets the focus | `learnTerminal`, `lightFrom` |
 | Tables wider than the preview | Claude Code's Markdown sizes a table to the whole terminal, so we draw tables ourselves | `hooks/markdown.ts` |

@@ -189,7 +189,7 @@ Pictures need a terminal that can draw them:
 |---|---|
 | Ghostty | yes, and they stay in view while you scroll |
 | kitty | yes; tested on Linux |
-| tmux inside Ghostty or kitty | yes, once you stop scrolling ([two settings](#troubleshooting)) |
+| tmux inside Ghostty or kitty | yes; in a fast scroll only their frames show until you stop ([two settings](#troubleshooting)) |
 | iTerm2 3.5 or later | should work; not tested |
 | Others, such as Terminal.app | no; you see the picture's name |
 
