@@ -1429,6 +1429,9 @@ async function stillness($: EngineInterface) {
 }
 // Puts the files into a drawn reply's empty places without drawing the reply again, which would make the transcript jump.
 // The drawing is on screen a moment after it is answered, so a refusal is tried again.
+// Once while the reply is on screen: the terminal opens and decodes the file at each swap, and a swap at every step of a
+// scroll sent 12 pictures 320 times in 1.2 seconds. By reply, the files and the window they were put in.
+const swapped = new Map<string, string>()
 async function swapIn($: EngineInterface, id: string, pictures: (Picture | undefined)[]) {
   await Promise.all(pictures.map(async (p, i) => {
     if (!p?.file) return
@@ -1437,6 +1440,7 @@ async function swapIn($: EngineInterface, id: string, pictures: (Picture | undef
       if (!('deny' in done)) return
       await $.clock.sleep(25)
     }
+    swapped.delete(id)
   }))
 }
 async function showPictures($: EngineInterface, id: string, paths: string[], budget: number) {
@@ -1672,7 +1676,14 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     const shape = shapes.has(p.path) ? shapes.get(p.path) : { width: 16, height: 9 }
     return shape && { png: '', ...shape }
   }))
-  if (swaps && isReady && e.props.onScreen) void ask($, { kind: 'swap', id: e.requestId, pictures: parts.map(p => (p.kind === 'image' ? finished.get(keyOf(p.path, budget, INLINE)) : undefined)) }).catch(() => undefined)
+  if (swaps && isReady && e.props.onScreen) {
+    const files = parts.map(p => (p.kind === 'image' ? finished.get(keyOf(p.path, budget, INLINE)) : undefined))
+    const put = [e.viewport?.columns, e.viewport?.rows, ...files.map(p => p?.file)].join()
+    if (swapped.get(e.requestId) !== put) {
+      swapped.set(e.requestId, put)
+      void ask($, { kind: 'swap', id: e.requestId, pictures: files }).catch(() => swapped.delete(e.requestId))
+    }
+  }
   // The empty place holds a clear picture, not nothing: another kind of element in its stead makes the transcript jump.
   // Folded, it costs a scroll nothing. A file is swapped into its picture as drawn, so that one is never folded.
   const drawn = (picture: Picture, columns: number, rows: number, alt: string, i: number) =>
@@ -2013,6 +2024,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
   else {
     onScreen.delete(id)
     shown.delete(id)
+    swapped.delete(id)
   }
 }
 // Nothing says the transcript scrolls, but the rows at the screen's edges report what of them shows: any change is a scroll.
