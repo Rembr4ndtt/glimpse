@@ -333,6 +333,48 @@ test('a picture passing by in a scroll keeps its place, without being converted'
   await ui.unmount()
 })
 
+test('in a fast scroll a reply\'s pictures fold away in their place and come back once it stops; in a slow one they stay', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  const wait = (ms: number) => new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, ms))
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('clock.sleep', async (_, e) => { await wait((e as { ms: number }).ms); return { value: undefined } })
+  on('process.run', () => ({ value: { exitCode: 0, stdout: 'pixelWidth: 1000\npixelHeight: 1000', stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }))
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  // The head of a 1000 × 1000 PNG: its first 24 bytes when asked for those.
+  on('fs.read', (_, e) => ({ value: { base64: 'iVBORw0KGgoAAAANSUhEUgAAA+gAAAPo' + ((e as { length?: number }).length ? '' : 'CAYAAAAAAAAA') } }) as never)
+  // How the picture stands when rows `first` to `last` of its reply show.
+  const at = async (first: number, last: number) => {
+    const ui = await $.ui.mount({
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: 'fold', surface: 'terminal', viewport: { columns: 120, rows: 40, isFullscreen: true },
+      props: { text: '![Grafik](/fold/b.png)', isFirstOfReply: true, onScreen: { first, last } },
+    } as never)
+    const place = (await ui.find({ key: 'place-0' }))?.props as { height: number }
+    const fold = (await ui.find({ key: 'fold-0' }))?.props as { height: number }
+    const source = (await ui.find({ type: 'Image' }))?.props.source as { png?: string }
+    await ui.unmount()
+    return { place: place.height, isFolded: fold.height === 0, hasPicture: !!source.png }
+  }
+  // Its place is kept from the first drawing, and the picture comes once the chat is still.
+  const first = await at(0, 30)
+  expect(first).toMatchObject({ isFolded: true, hasPicture: false })
+  await wait(400)
+  expect(await at(0, 30)).toEqual({ ...first, isFolded: false, hasPicture: true })
+  // A row at a time it stays in view.
+  expect((await at(1, 31)).isFolded).toBe(false)
+  await wait(250)
+  // Fast, it folds, still loaded and its place as tall as before.
+  expect(await at(14, 31)).toEqual({ ...first, isFolded: true, hasPicture: true })
+  await wait(250)
+  expect(await at(14, 31)).toEqual({ ...first, isFolded: false, hasPicture: true })
+})
+
 test('an SVG is drawn at the size it says, a small one raised as a small picture is, and fills the preview', async ($, on) => {
   on('session.info', () => ({ value: { platform: 'macos' } as never }))
   on('state.get', (_, e) => ((e as { key?: string }).key === 'preview'

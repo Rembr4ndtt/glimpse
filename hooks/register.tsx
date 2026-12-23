@@ -1402,6 +1402,12 @@ const waiting = new Set<string>()
 const shown = new Set<string>()
 const looked = new Set<string>()
 let movedAt = 0
+// Inside tmux Claude Code writes every cell of a picture again at each step of a scroll, which held a wall of pictures at
+// 5 to 14 frames a second (2.1.357). So once a reply moves FAST rows within 200 ms the pictures fold away in their places
+// until the transcript is still: folded, one stays loaded and nothing is sent again. In a slower scroll they stay in view.
+const FAST = 6
+let isFast = false
+let strides: { id: string; at: number; rows: number }[] = []
 async function stillness($: EngineInterface) {
   for (let left = STILL; left > 0; left = movedAt + STILL - Date.now()) await $.clock.sleep(left)
 }
@@ -1428,8 +1434,12 @@ async function showPictures($: EngineInterface, id: string, paths: string[], bud
     await stillness($)
     if (!onScreen.has(id)) return
     await Promise.all(paths.map(path => toPng($, path, budget, INLINE).catch(() => undefined)))
+    if (Date.now() - movedAt < STILL) await stillness($)
     if (!onScreen.has(id)) return
+    isFast = false
     shown.add(id)
+    // Before the drawing it asks for: one that finds the chat moving again asks anew.
+    waiting.delete(id)
     await update($, loaded, n => n + 1)
   } finally {
     waiting.delete(id)
@@ -1624,7 +1634,8 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
   // Off the fullscreen layout a row scrolled away is never drawn again, so it is drawn whole at once.
   const swaps = isDirect && !!e.viewport?.isFullscreen
   const isShown = !e.viewport?.isFullscreen || (isReady && (isDirect || shown.has(e.requestId)))
-  if (paths.length && !isShown) {
+  const isFolded = isFast && !isDirect && !!e.viewport?.isFullscreen
+  if (paths.length && (!isShown || isFolded)) {
     if (e.props.onScreen) {
       await read($, loaded)
       void ask($, { kind: 'show', id: e.requestId, paths, budget }).catch(() => undefined)
@@ -1646,9 +1657,14 @@ async function drawReply($: EngineInterface, e: RenderInputOf<'AssistantMessage'
     return shape && { png: '', ...shape }
   }))
   if (swaps && isReady && e.props.onScreen) void ask($, { kind: 'swap', id: e.requestId, pictures: parts.map(p => (p.kind === 'image' ? finished.get(keyOf(p.path, budget, INLINE)) : undefined)) }).catch(() => undefined)
-  // The empty place is a clear picture, not a Box: another kind of element in its stead makes the transcript jump.
+  // The empty place holds a clear picture, not nothing: another kind of element in its stead makes the transcript jump.
+  // Folded, it costs a scroll nothing. A file is swapped into its picture as drawn, so that one is never folded.
   const drawn = (picture: Picture, columns: number, rows: number, alt: string, i: number) =>
-    <Image key={`view-${i}`} source={sourceOf(picture)} columns={columns} rows={rows} alt={alt} />
+    <Box key={`place-${i}`} width={columns} height={rows}>
+      <Box key={`fold-${i}`} width={columns} height={isFolded || (!isDirect && !picture.png) ? 0 : rows} overflow="hidden">
+        <Image key={`view-${i}`} source={sourceOf(picture)} columns={columns} rows={rows} alt={alt} />
+      </Box>
+    </Box>
   const image = (p: Extract<Block, { kind: 'image' }>, i: number) => {
     const picture = pictures[i]
     if (!picture) return <Text dimColor>{p.alt || p.path} ({p.path})</Text>
@@ -1964,7 +1980,16 @@ export const register: Register = (on, options) => {
   // A drawing with the same rows on screen is not a scroll: a picture has arrived.
 function track(id: string, at?: { first: number; last: number } | null) {
   const rows = at ? `${at.first}-${at.last}` : ''
-  if (rows !== (onScreen.get(id) ?? '')) movedAt = Date.now()
+  const before = onScreen.get(id) ?? ''
+  if (rows !== before) {
+    // A new scroll, not the last one going on.
+    if (Date.now() - movedAt > 200) isFast = false
+    movedAt = Date.now()
+    const [first, last] = before.split('-').map(Number)
+    if (at && before) strides.push({ id, at: movedAt, rows: Math.max(Math.abs(at.first - first!), Math.abs(at.last - last!)) })
+    strides = strides.filter(s => movedAt - s.at < 200)
+    if (strides.reduce((sum, s) => sum + (s.id === id ? s.rows : 0), 0) >= FAST) isFast = true
+  }
   if (rows) onScreen.set(id, rows)
   else {
     onScreen.delete(id)
