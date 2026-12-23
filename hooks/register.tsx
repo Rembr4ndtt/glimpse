@@ -978,12 +978,18 @@ export function pointed(p: Pointer, from: Zoom, v: ZoomView): Zoom | undefined {
   return p.isUp ? zoomTo(v, from, stepIn(shownZoom(v, from).z), { x: p.x, y: p.y }) : undefined
 }
 // What the preview drew last, for its keys: whether its picture zooms, what it zooms in, and its zoom as drawn.
-let zoomView: { isZoomable: boolean; view?: ZoomView; at: Zoom } = { isZoomable: false, at: { z: 1, x: 0 } }
+type Shown = { isZoomable: boolean; view?: ZoomView; at: Zoom; pages: number }
+let zoomView: Shown = { isZoomable: false, at: { z: 1, x: 0 }, pages: 1 }
 // The keys the preview names. One it has no use for here (← on a picture with no room to move, [ on a one-page PDF) is still
 // taken: passed on, ← on an empty prompt opened Claude Code's background agents view. A drawn Button answers its own key.
 const PANE_KEYS = new Set([...'hjkl+=-0[]/necpo123456789', 'left', 'right', 'space'])
 export const paneTakes = (key: string, drawn: ReadonlySet<string>) => PANE_KEYS.has(key.toLowerCase()) && !drawn.has(key.toLowerCase())
-export const takesOverDraft = (_key: string, _shown: unknown) => false
+// With text in the prompt Claude Code leaves the keys there when a click opens the preview. Until the draft changes, the
+// preview's signs and arrows still act on it; letters, digits and the space are what a draft is typed with, and stay in it.
+let isAsked = false
+const DRAFT_KEYS = ['+', '=', '-', '0', 'left', 'right', 'up', 'down', '[', ']']
+export const takesOverDraft = (key: string, { isZoomable, view, at, pages }: Shown) =>
+  isZoomable && DRAFT_KEYS.includes(key) && (key === '[' || key === ']' ? pages > 1 : !!view && !!zoomed(key, at, view))
 // The hotkeys of the Buttons the preview drew last.
 let paneHotkeys = new Set<string>()
 
@@ -1132,6 +1138,14 @@ async function edit($: EngineInterface, path: string, line: number) {
   await update($, seen, () => mtimeMs)
 }
 
+// Turns the PDF shown by so many pages; the new one opens fitted.
+async function turnPage($: EngineInterface, by: number, pages: number) {
+  const now = await read($, pdfPageAt)
+  if (Math.min(Math.max(1, now + by), pages) === now) return
+  await update($, zoomAt, () => ({ z: 1, x: 0 }))
+  await update($, pdfPageAt, n => Math.min(Math.max(1, n + by), pages))
+}
+
 // Opens a file in the preview pane: a new tab, or the one that holds it already.
 async function openPreview($: EngineInterface, path: string) {
   if (!isWhole(path)) return
@@ -1141,6 +1155,7 @@ async function openPreview($: EngineInterface, path: string) {
   })
   await update($, pdfPageAt, () => 1)
   await update($, zoomAt, () => ({ z: 1, x: 0 }))
+  isAsked = true
   await openPane($)
 }
 
@@ -1792,13 +1807,16 @@ export const register: Register = (on, options) => {
       return { sections: [...sections, { id: 'glimpse:showing-files', text: showing(await hasDrawing($), await read($, hasFfmpeg)), scope: 'session' as const }] }
     })
   }
+  // Typing comes as an edit, any other write as a change: either way the person is back in the draft.
   on('prompt.edit', async ($, e, next) => {
+    isAsked = false
     const box = await next(e)
     if (/\[Image #/.test(e.text + box.text)) await syncPasted($, box.text)
     return box
   })
 
   on('prompt.change', async ($, e, next) => {
+    isAsked = false
     const done = await next(e)
     await syncPasted($, e.text)
     return done
@@ -2044,12 +2062,6 @@ function track(id: string, at?: { first: number; last: number } | null) {
       later({ kind: 'focus', key: field })
     }
     // A zoom belongs to the page it was made on: a new page opens fitted.
-    const turn = async (by: number) => {
-      const now = await read($, pdfPageAt)
-      if (Math.min(Math.max(1, now + by), pages) === now) return
-      await update($, zoomAt, () => ({ z: 1, x: 0 }))
-      await update($, pdfPageAt, n => Math.min(Math.max(1, n + by), pages))
-    }
     // Each with the cells it takes, for the lines they wrap into.
     const keys = [
       ...has(true, 10, () => named('esc', 'close')),
@@ -2062,8 +2074,8 @@ function track(id: string, at?: { first: number; last: number } | null) {
       ...has(canShow && isPicture, 21, () => <Button key="copy-picture" plain onPress={() => copyPicture($, path)}><Text><Text color="permission">shift+c</Text><Text dimColor>: </Text>{said('picture', 'copy picture')}</Text></Button>),
       ...has(true, 12, () => <Button key="show-path" plain hotkey="p" onPress={() => update($, preview, q => ({ ...q, showPath: !q.showPath }))}><Text dimColor>{p.showPath ? 'hide' : 'show'} path</Text></Button>),
       ...has(true, 7, () => <Button key="open" plain hotkey="o" onPress={async () => { await openFile($, path) }}><Text dimColor>open</Text></Button>),
-      ...has(pages > 1, 12, () => <Button key="pdf-prev" plain hotkey="[" onPress={() => turn(-1)}><Text dimColor>prev page</Text></Button>),
-      ...has(pages > 1, 12, () => <Button key="pdf-next" plain hotkey="]" onPress={() => turn(1)}><Text dimColor>next page</Text></Button>),
+      ...has(pages > 1, 12, () => <Button key="pdf-prev" plain hotkey="[" onPress={() => turnPage($, -1, pages)}><Text dimColor>prev page</Text></Button>),
+      ...has(pages > 1, 12, () => <Button key="pdf-next" plain hotkey="]" onPress={() => turnPage($, 1, pages)}><Text dimColor>next page</Text></Button>),
       ...has(p.tabs.length > 1, 9, () => named(`1-${Math.min(9, p.tabs.length)}`, 'tabs')),
       ...has(isZoomable, 17, () => named('click / +/-', 'zoom')),
       ...has(isZoomable, 6, () => named('0', 'fit')),
@@ -2110,7 +2122,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
     }
     const panMax = cells ? Math.max(0, cells.width - room.width) : 0
     const tallMax = cells ? Math.max(0, cells.height - room.height) : 0
-    zoomView = { isZoomable, view, at: zoom }
+    zoomView = { isZoomable, view, at: zoom, pages }
     // A picture narrower than its window stands in its middle.
     const shift = panMax ? -zoom.x : cells ? Math.floor((room.width - cells.width) / 2) : 0
     const setZoom = (key: string) => update($, zoomAt, at => (view && zoomed(key, at, view)) || at)
@@ -2229,6 +2241,20 @@ function track(id: string, at?: { first: number; last: number } | null) {
     return {}
   })
 
+  // The same keys while the prompt holds them.
+  on('ui.key', { component: 'Prompt', key: DRAFT_KEYS }, async ($, e, next) => {
+    if (!isAsked || e.ctrl || e.meta || e.action?.startsWith('autocomplete:')) return next(e)
+    const { view, pages } = zoomView
+    if (!takesOverDraft(e.key, zoomView) || !(await $.ui.panes()).some(p => p.id === PANE && p.isPlaced)) {
+      // An arrow with no picture to move moves the cursor: the person is back in the draft.
+      isAsked = false
+      return next(e)
+    }
+    if (e.key === '[' || e.key === ']') void turnPage($, e.key === ']' ? 1 : -1, pages)
+    else void update($, zoomAt, at => zoomed(e.key, at, view!) ?? at)
+    return {}
+  })
+
   // Space plays or stops the audio file shown; like the copy, it runs after the answer.
   on('ui.key', { component: 'Pane', requestId: PANE, key: 'space' }, async ($, e, next) => {
     const p = await read($, preview)
@@ -2310,6 +2336,7 @@ function track(id: string, at?: { first: number; last: number } | null) {
   on('ui.close', async ($, e, next) => {
     const closed = await next(e)
     if ((e as { id?: string }).id === PANE) {
+      isAsked = false
       held = undefined
       fittedSize = ''
       tabScroll.clear()
