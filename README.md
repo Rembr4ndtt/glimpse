@@ -161,7 +161,7 @@ While Claude is working, the first `Esc` closes the preview and Claude carries o
 | `n` `N` | Next and previous match |
 | `e` | Edit the file in `$VISUAL`, else `$EDITOR`, else `nano` (not on Windows) |
 
-If the prompt has text in it, click the preview once before using a key other than `Esc`.
+If the prompt has text in it when you open the preview, `Esc`, `+`, `=`, `-`, `0`, `[`, `]` and the arrows still act on the preview until you type on. The other keys go into your text: click the preview once before using them.
 
 ## Where it works
 

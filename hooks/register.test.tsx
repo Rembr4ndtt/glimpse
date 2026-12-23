@@ -1,6 +1,6 @@
 import { expect, test, type TestBody } from 'claude-code/testing'
 import { beside, columnsOf, flat, pieces, spread } from './markdown'
-import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, leastFor, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, thumbsAbove, toPath, wrapped, pointed, shownZoom, zoomed } from './register'
+import { blocks, diagram, nextPicture, paneTakes, drawsOwnThumbnails, drawsThumbnails, editorArgv, hasNoAlpha, inCells, leastFor, linkable, LINKS, opensFiles, PICTURES, PICTURE_COPY, REMOTE_ON, REMOTE_OFF, PICTURE_READ, pressable, showing, submitted, textRows, takesOverDraft, thumbsAbove, toPath, wrapped, pointed, shownZoom, zoomed } from './register'
 
 type Zoomed = { z: number; x: number; y?: number }
 
@@ -971,6 +971,19 @@ test('the preview takes every key it names, even where it does nothing there; it
   // A drawn button answers its own key; the rest is not the preview's.
   for (const key of ['c', 'p', 'o', '1', 'up', 'down', 'escape', 'tab', 'x', 'q']) expect(paneTakes(key, drawn)).toBe(false)
   expect(paneTakes('n', new Set(['n']))).toBe(false)
+})
+
+test('with text in the prompt, the preview\'s signs and arrows still act on it, and what a draft is typed with stays in the draft', () => {
+  const view = { fit: { width: 60, height: 20 }, room: { width: 60, height: 30 } }
+  const picture = { isZoomable: true, view, at: { z: 1, x: 0 }, pages: 1 }
+  for (const key of ['+', '=', '-', '0']) expect(takesOverDraft(key, picture)).toBe(true)
+  // Letters, the space and the tabs' digits are typed; an arrow moves the cursor until there is a picture to move.
+  for (const key of ['c', 'p', 'o', 'e', 'n', 'h', 'l', 'space', '1', '/', 'left', 'up', '[', ']']) expect(takesOverDraft(key, picture)).toBe(false)
+  for (const key of ['left', 'right']) expect(takesOverDraft(key, { ...picture, at: { z: 2, x: 30 } })).toBe(true)
+  for (const key of ['[', ']']) expect(takesOverDraft(key, { ...picture, pages: 3 })).toBe(true)
+  // A text file, or a picture not drawn yet.
+  expect(takesOverDraft('+', { ...picture, isZoomable: false })).toBe(false)
+  expect(takesOverDraft('+', { ...picture, view: undefined })).toBe(false)
 })
 
 test('a zoomed picture in the preview is drawn larger, says how much, and its [−] [+] change it', async ($, on) => {
