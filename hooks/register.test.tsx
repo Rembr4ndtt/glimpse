@@ -1552,6 +1552,60 @@ test('a picture that cannot be converted is its link, never an empty box, where 
   await ui.unmount()
 })
 
+test('a picture is sent once while its reply is on screen, not again at each step of a scroll, where the terminal is sent file names', async ($, on) => {
+  const store = new Map<string, { value: unknown; version: number }>()
+  on('session.info', () => ({ value: { platform: 'macos' } as never }))
+  on('state.get', (_, e) => ({ value: store.get((e as { key: string }).key) ?? { value: undefined, version: 0 } }) as never)
+  on('state.set', (_, e) => {
+    const { key, value } = e as unknown as { key: string; value: unknown }
+    const version = (store.get(key)?.version ?? 0) + 1
+    store.set(key, { value, version })
+    return { value: { isSet: true, version } } as never
+  })
+  on('clock.sleep', () => ({ value: undefined }) as never)
+  on('clock.every', () => ({ value: undefined }) as never)
+  on('command.register', () => ({ value: undefined }) as never)
+  on('session.messages', () => ({ value: [] }) as never)
+  on('fs.stat', () => ({ value: { mtimeMs: 1, size: 5000 } }) as never)
+  on('fs.read', () => ({ value: { base64: '' } }) as never)
+  on('process.run', (_, e) => {
+    const [name, first] = e.argv
+    const stdout = name === 'printenv' ? (first === 'TERM_PROGRAM' ? 'ghostty' : first === 'TMPDIR' ? '/t' : '') : name === 'sh' ? '123' : first === '-g' ? '/once/a.png\n  pixelWidth: 2000\n  pixelHeight: 2000' : ''
+    return { value: { exitCode: 0, stdout, stderr: '', isStdoutTruncated: false, isStderrTruncated: false } }
+  })
+  let sent = 0
+  let isRefused = false
+  on('ui.blit', () => { sent++; return { value: isRefused ? { deny: 'not mounted' } : {} } as never })
+  await $.session.start({ source: 'resume', cwd: '/once' } as never).catch(() => undefined)
+  const wait = () => new Promise<void>(go => (globalThis as unknown as { setTimeout: (go: () => void, ms: number) => void }).setTimeout(go, 20))
+  const draw = async (onScreen: { first: number; last: number } | null, columns = 120) => {
+    const ui = await $.ui.mount({
+      plugin: 'glimpse', component: 'AssistantMessage', requestId: 'once', surface: 'terminal', viewport: { columns, rows: 66, isFullscreen: true },
+      props: { text: '![A](/once/a.png)', isFirstOfReply: true, onScreen },
+    } as never)
+    await wait()
+    await ui.unmount()
+  }
+  for (let i = 0; i < 100 && !sent; i++) await draw({ first: 0, last: 30 })
+  expect(sent).toBe(1)
+  for (let first = 1; first < 9; first++) await draw({ first, last: 30 })
+  expect(sent).toBe(1)
+  // Another width is another place for it, and a reply that left the screen is drawn anew.
+  await draw({ first: 9, last: 30 }, 60)
+  expect(sent).toBe(2)
+  await draw(null, 60)
+  await draw({ first: 0, last: 3 }, 60)
+  expect(sent).toBe(3)
+  // One the terminal refused is sent again at the next drawing.
+  isRefused = true
+  await draw(null, 60)
+  await draw({ first: 0, last: 3 }, 60)
+  isRefused = false
+  const before = sent
+  await draw({ first: 0, last: 4 }, 60)
+  expect(sent).toBe(before + 1)
+})
+
 test('a picture that failed to convert is tried again once its retry wait is over, where the terminal is sent file names', async ($, on) => {
   const store = new Map<string, { value: unknown; version: number }>()
   let fails = 1
