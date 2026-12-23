@@ -983,6 +983,7 @@ let zoomView: { isZoomable: boolean; view?: ZoomView; at: Zoom } = { isZoomable:
 // taken: passed on, ← on an empty prompt opened Claude Code's background agents view. A drawn Button answers its own key.
 const PANE_KEYS = new Set([...'hjkl+=-0[]/necpo123456789', 'left', 'right', 'space'])
 export const paneTakes = (key: string, drawn: ReadonlySet<string>) => PANE_KEYS.has(key.toLowerCase()) && !drawn.has(key.toLowerCase())
+export const takesOverDraft = (_key: string, _shown: unknown) => false
 // The hotkeys of the Buttons the preview drew last.
 let paneHotkeys = new Set<string>()
 
